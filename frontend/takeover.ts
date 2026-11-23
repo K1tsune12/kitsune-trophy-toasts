@@ -1,0 +1,427 @@
+// Shows our card INSIDE Steam's own achievement toast window.
+//
+// Steam renders every desktop/overlay toast in its own small popup window
+// (`notificationtoasts_<id>_desktop` on the desktop, `notificationtoasts_uid<appid>-<id>`
+// inside the in-game overlay) and composites it itself. Instead of creating a window
+// of our own — which nothing would composite over a game — we take that popup over:
+//
+//   1. NotificationStore.PopNextToastNotification hands the toast stack the next
+//      notification. For an achievement unlock we prepare our card there and set
+//      the notification's display time to ours.
+//   2. When Steam creates the popup for it, we resize/move the window, hide Steam's
+//      markup and add an <iframe> holding our card (the exact document the settings
+//      preview uses, so preview == toast).
+//   3. Steam shows the window and asks for the notification sound: that is our cue
+//      to start the card's animations and play our own sound instead.
+//
+// If any step fails the popup is handed back untouched, so an unlock is never left
+// without a notification.
+
+import { backend } from './backend';
+import { ensureFont } from './fonts';
+import { ensurePct, iconDataUri, knownPct } from './gamedata';
+import { t } from './i18n';
+import { buildOpts, resolveLook } from './presets';
+import { SoundSlot, getSettings } from './settings';
+import { playSlot, preloadSound } from './sound';
+import { ToastData, ToastOptions, renderToastHtml } from './toast';
+
+const w = window as any;
+
+const ACHIEVEMENT_ETYPE = 5;
+const PAD = 44;             // transparent room around the card for its glow, px
+const MARGIN = 18;          // gap between the card and the screen edge, px
+const STACK_GAP = 10;       // gap between stacked toasts, px
+const STEAM_FADE_MS = 300;  // Steam's own fade-in and fade-out states around the toast
+const EXIT_MS = 360;        // our exit animation (kf_out .34s) + a frame
+const READY_DEADLINE_MS = 1200;
+const EST_CARD_H = 96;
+
+interface Unlock {
+	id: string;
+	appid: number;
+	name: string;
+	description: string;
+	image: string;
+	achieved: boolean;
+	pct: number;
+}
+
+interface Prepared {
+	key: string;                 // notificationID
+	data: ToastData;
+	opts: ToastOptions;
+	sound?: SoundSlot;
+	visibleMs: number;
+	createdAt: number;
+	assets: Promise<unknown>;    // font + icon, warmed while Steam builds the popup
+	win?: any;
+	frame?: HTMLIFrameElement;
+	slot: number;
+	cardH: number;
+	ready: boolean;
+	showAsked: boolean;
+	started: boolean;
+	failed: boolean;
+	exitTimer?: ReturnType<typeof setTimeout>;
+	place?: () => void;
+}
+
+const prepared = new Map<string, Prepared>();
+const slots: (Prepared | null)[] = [];
+let forced: { rare: boolean; until: number; resolve?: (ok: boolean) => void } | null = null;
+let restore: Array<() => void> = [];
+
+const dlog = (msg: string) => { if (getSettings().debug) backend.log(msg); };
+
+function fmtPct(pct: number): string {
+	return pct < 0.1 ? '<0.1' : pct.toFixed(1);
+}
+
+/** Read the achievement payload of a notification (a protobuf message). */
+function decode(n: any): Unlock | null {
+	try {
+		const o = typeof n?.data?.toObject === 'function' ? n.data.toObject() : null;
+		if (!o) return null;
+		return {
+			id: String(o.achievement_id ?? ''),
+			appid: Number(o.appid) || 0,
+			name: String(o.name ?? ''),
+			description: String(o.description ?? ''),
+			image: String(o.image_url ?? ''),
+			achieved: !!o.achieved,
+			pct: Number(o.global_achieved_pct) || 0,
+		};
+	} catch {
+		return null;
+	}
+}
+
+// --- step 1: a notification is handed to the toast stack ---------------------------
+function onPopped(n: any): void {
+	if (!n || n.eType !== ACHIEVEMENT_ETYPE) return;
+	const s = getSettings();
+	if (!s.enabled) return;
+	const a = decode(n);
+	// Progress updates ("3 / 10") are not unlocks: leave those to Steam.
+	if (!a || !a.achieved) return;
+
+	const test = forced && Date.now() < forced.until ? forced : null;
+	let pct: number | undefined = knownPct(a.appid, a.id) ?? (a.pct > 0 ? a.pct : undefined);
+	let rare = typeof pct === 'number' ? pct < s.rareThreshold : false;
+	let name = a.name || t('toast.unlocked');
+	if (test) {
+		rare = test.rare;
+		pct = rare ? 2.3 : 47.5;
+		name = rare ? t('toast.sampleRare') : t('toast.sampleCommon');
+	} else if (!rare && !s.showForCommon) {
+		return;
+	}
+
+	const look = resolveLook(s, rare, a.appid);
+	const opts = buildOpts(s, rare, look);
+	const data: ToastData = {
+		name,
+		icon: test ? undefined : a.image || undefined,
+		pct,
+		rarityText: typeof pct === 'number' ? t('toast.rarity', { pct: fmtPct(pct) }) : undefined,
+	};
+	const visibleMs = Math.max(2500, opts.durationMs);
+	// Steam adds its own fade-in + fade-out states around the display time.
+	n.nToastDurationMS = Math.max(500, visibleMs - 2 * STEAM_FADE_MS);
+
+	const p: Prepared = {
+		key: String(n.notificationID), data, opts, sound: look.sound, visibleMs, createdAt: Date.now(),
+		assets: Promise.resolve(), slot: -1, cardH: EST_CARD_H, ready: false, showAsked: false, started: false, failed: false,
+	};
+	p.assets = Promise.all([
+		ensureFont(look.font),
+		data.icon ? iconDataUri(data.icon).then((uri) => { if (uri) p.data = { ...p.data, icon: uri }; }) : Promise.resolve(),
+		look.sound?.enabled && look.sound.path ? preloadSound(look.sound.path) : Promise.resolve(),
+	]).catch(() => {});
+	prepared.set(p.key, p);
+	if (test) forced = { ...test, until: 0 };
+	if (a.appid && !test) void ensurePct(a.appid);
+	dlog(`prepared ${p.key} app=${a.appid} rare=${rare} pct=${pct}`);
+	// Steam may drop a toast before creating its popup; don't keep stale entries.
+	setTimeout(() => { if (prepared.get(p.key) === p && !p.win) prepared.delete(p.key); }, 60000);
+}
+
+// --- geometry ---------------------------------------------------------------------
+function claimSlot(p: Prepared): number {
+	let i = slots.findIndex((x) => !x);
+	if (i < 0) i = slots.length;
+	slots[i] = p;
+	return i;
+}
+
+function releaseSlot(p: Prepared): void {
+	const i = slots.indexOf(p);
+	if (i >= 0) slots[i] = null;
+	while (slots.length && !slots[slots.length - 1]) slots.pop();
+}
+
+function targetRect(p: Prepared): { x: number; y: number; width: number; height: number } {
+	const win = p.win;
+	const scr = win.screen || {};
+	const area = {
+		l: scr.availLeft || 0, t: scr.availTop || 0,
+		w: scr.availWidth || scr.width || 1920, h: scr.availHeight || scr.height || 1080,
+	};
+	const cardW = Math.min(p.opts.width, area.w - 2 * MARGIN);
+	const width = Math.round(cardW + 2 * PAD);
+	const height = Math.round(p.cardH + 2 * PAD);
+	const pos = p.opts.position || 'bottom-right';
+	let stack = 0;
+	for (let i = 0; i < p.slot; i++) stack += (slots[i]?.cardH ?? EST_CARD_H) + STACK_GAP;
+	const x = pos.endsWith('left') ? area.l + MARGIN - PAD
+		: pos.endsWith('right') ? area.l + area.w - MARGIN - cardW - PAD
+		: area.l + Math.round((area.w - width) / 2);
+	const y = pos.startsWith('bottom') ? area.t + area.h - MARGIN - p.cardH - PAD - stack
+		: pos === 'center' ? area.t + Math.round((area.h - height) / 2)
+		: area.t + MARGIN - PAD + stack;
+	return { x: Math.round(x), y: Math.round(y), width, height };
+}
+
+// --- step 2: Steam created the popup for it -----------------------------------------
+const TOAST_NAME = /^notificationtoasts_(?:uid\d+-)?(\d+)/;
+
+function frameDocument(p: Prepared): string {
+	const cardW = p.opts.width;
+	const extra = '<style>' +
+		`html,body{height:100%;}.wrap{padding:${PAD}px!important;min-height:100%!important;}` +
+		`.cardwrap{width:${cardW}px!important;max-width:100%;}` +
+		'html.ktt-wait *,html.ktt-wait *::before,html.ktt-wait *::after{animation-play-state:paused!important;}' +
+		'</style>';
+	return renderToastHtml(p.data, p.opts)
+		.replace('<html>', '<html class="ktt-wait">')
+		.replace('</head>', `${extra}</head>`);
+}
+
+function handBack(p: Prepared, why: string): void {
+	if (p.failed) return;
+	p.failed = true;
+	dlog(`hand back ${p.key}: ${why}`);
+	try { p.frame?.remove(); } catch { /* ignore */ }
+	try { p.win?.document?.getElementById('ktt-style')?.remove(); } catch { /* ignore */ }
+	if (p.exitTimer) clearTimeout(p.exitTimer);
+	releaseSlot(p);
+	prepared.delete(p.key);
+}
+
+function start(p: Prepared): void {
+	if (p.started || p.failed) return;
+	p.started = true;
+	try {
+		p.frame?.contentDocument?.documentElement.classList.remove('ktt-wait');
+	} catch { /* ignore */ }
+	playSlot(p.sound);
+	p.exitTimer = setTimeout(() => {
+		try {
+			const doc = p.frame?.contentDocument;
+			doc?.getElementById('card')?.classList.add('out');
+			doc?.querySelectorAll('.edgefx').forEach((el) => el.classList.add('out'));
+		} catch { /* ignore */ }
+	}, Math.max(400, p.visibleMs - EXIT_MS));
+	if (forced?.resolve) { forced.resolve(true); forced = null; }
+	dlog(`started ${p.key}`);
+}
+
+function onPopupCreated(popup: any): void {
+	const win = popup?.window;
+	const m = TOAST_NAME.exec(String(win?.name || ''));
+	if (!m) return;
+	const p = prepared.get(m[1]);
+	if (!p || p.win) return;
+	try {
+		const doc: Document = win.document;
+		const sc = win.SteamClient;
+		if (!doc?.body || typeof sc?.Window?.MoveTo !== 'function' || typeof sc.Window.ResizeTo !== 'function') {
+			prepared.delete(p.key);
+			return;
+		}
+		p.win = win;
+		p.slot = claimSlot(p);
+
+		// Every move Steam (or another plugin) makes lands on our spot instead.
+		const rawMove = sc.Window.MoveTo.bind(sc.Window);
+		const rawResize = sc.Window.ResizeTo.bind(sc.Window);
+		let dpiArg: unknown = false;
+		p.place = () => {
+			if (p.failed) return;
+			const r = targetRect(p);
+			try { rawResize(r.width, r.height, false); } catch { /* ignore */ }
+			try { rawMove(r.x, r.y, dpiArg); } catch { /* ignore */ }
+		};
+		sc.Window.MoveTo = (x: number, y: number, ...rest: unknown[]) => {
+			if (p.failed) return rawMove(x, y, ...rest);
+			if (rest.length) dpiArg = rest[0];
+			const r = targetRect(p);
+			return rawMove(r.x, r.y, dpiArg);
+		};
+		if (typeof sc.Window.MoveToLocation === 'function') {
+			const rawLoc = sc.Window.MoveToLocation.bind(sc.Window);
+			sc.Window.MoveToLocation = (...args: unknown[]) => {
+				if (p.failed) return rawLoc(...args);
+				const r = targetRect(p);
+				return rawMove(r.x, r.y, dpiArg);
+			};
+		}
+
+		// Hide Steam's markup (it keeps rendering, untouched) and neutralise page-level
+		// animations other plugins may add to toast windows.
+		const style = doc.createElement('style');
+		style.id = 'ktt-style';
+		style.textContent =
+			'html,body{background:transparent!important;overflow:hidden!important;margin:0!important;}' +
+			'html{animation:none!important;transform:none!important;opacity:1!important;}' +
+			'#popup_target,body>*:not(#ktt-frame){display:none!important;}' +
+			'#ktt-frame{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;display:block!important;}';
+		(doc.head || doc.documentElement).appendChild(style);
+		p.place();
+
+		const frame = doc.createElement('iframe');
+		frame.id = 'ktt-frame';
+		frame.setAttribute('allowtransparency', 'true');
+		p.frame = frame;
+		frame.addEventListener('load', () => {
+			void (async () => {
+				try {
+					const fdoc = frame.contentDocument;
+					if (!fdoc) throw new Error('no frame document');
+					try { await Promise.race([(fdoc as any).fonts?.ready, new Promise((r) => setTimeout(r, 300))]); } catch { /* ignore */ }
+					const card = fdoc.getElementById('card');
+					const h = card ? card.offsetHeight : 0;
+					if (!h) throw new Error('card not measurable');
+					p.cardH = h;
+					p.place?.();
+					p.ready = true;
+					if (p.showAsked) start(p);
+				} catch (e) {
+					handBack(p, String(e));
+				}
+			})();
+		});
+		// The font/icon were warmed since the notification was prepared; give them a
+		// brief moment, then build the card with whatever is ready.
+		void Promise.race([p.assets, new Promise((r) => setTimeout(r, 500))]).then(() => {
+			if (p.failed) return;
+			try {
+				frame.srcdoc = frameDocument(p);
+				doc.body.appendChild(frame);
+			} catch (e) {
+				handBack(p, String(e));
+			}
+		});
+		dlog(`took over ${win.name} slot=${p.slot}`);
+	} catch (e) {
+		handBack(p, String(e));
+	}
+}
+
+function onPopupDestroyed(popup: any): void {
+	const m = TOAST_NAME.exec(String(popup?.window?.name || popup?.m_strName || ''));
+	if (!m) return;
+	const p = prepared.get(m[1]);
+	if (!p) return;
+	if (p.exitTimer) clearTimeout(p.exitTimer);
+	releaseSlot(p);
+	prepared.delete(p.key);
+}
+
+// --- install -----------------------------------------------------------------------
+/** Run our popup callback before other plugins' (so our MoveTo hook is the innermost
+ *  one and decides the final position). Best effort: the list's internals are private. */
+function moveCallbackFirst(list: any, fn: unknown): void {
+	try {
+		for (const key of Object.keys(list || {})) {
+			const arr = list[key];
+			if (!Array.isArray(arr)) continue;
+			const i = arr.findIndex((x: any) => x === fn || x?.m_fnCallback === fn || x?.callback === fn);
+			if (i > 0) arr.unshift(arr.splice(i, 1)[0]);
+		}
+	} catch { /* keep registration order */ }
+}
+
+function patch(owner: any, name: string, make: (orig: (...a: any[]) => any, live: () => boolean) => (...a: any[]) => any): void {
+	const orig = owner?.[name];
+	if (typeof orig !== 'function') throw new Error(`missing ${name}`);
+	let live = true;
+	const patched = make(orig, () => live);
+	owner[name] = patched;
+	// If another plugin patched over us, leave the chain alone and just go inert.
+	restore.push(() => { live = false; if (owner[name] === patched) owner[name] = orig; });
+}
+
+export function installTakeover(attempt = 0): void {
+	const store = w.NotificationStore;
+	const mgr = w.g_PopupManager;
+	if (!store || !mgr?.AddPopupCreatedCallback) {
+		if (attempt < 60) setTimeout(() => installTakeover(attempt + 1), 500);
+		else backend.log('NotificationStore / g_PopupManager never appeared; toasts stay native');
+		return;
+	}
+	try {
+		const proto = Object.getPrototypeOf(store);
+		patch(proto, 'PopNextToastNotification', (orig, live) => function (this: any, ...args: any[]) {
+			const n = orig.apply(this, args);
+			if (live()) { try { onPopped(n); } catch (e) { dlog(`onPopped failed: ${e}`); } }
+			return n;
+		});
+		// Hold the toast back (briefly) until our card is measured and placed.
+		patch(proto, 'BReadyToShowToast', (orig, live) => function (this: any, ...args: any[]) {
+			if (live()) {
+				const p = prepared.get(String(args[0]?.notificationID));
+				if (p && p.win && !p.ready && !p.failed && Date.now() - p.createdAt < READY_DEADLINE_MS) return false;
+			}
+			return orig.apply(this, args);
+		});
+		// Steam calls this the moment it shows the toast window: start our card and
+		// play our sound instead of Steam's.
+		patch(proto, 'PlayNotificationSound', (orig, live) => function (this: any, ...args: any[]) {
+			if (live()) {
+				const p = prepared.get(String(args[0]?.notificationID));
+				if (p && p.win && !p.failed) {
+					p.showAsked = true;
+					if (p.ready) start(p);
+					else setTimeout(() => { if (!p.started && !p.failed) { if (p.ready) start(p); else handBack(p, 'card not ready in time'); } }, 900);
+					if (p.sound?.enabled && p.sound.path) return undefined;   // ours replaces it
+				}
+			}
+			return orig.apply(this, args);
+		});
+		const created = mgr.AddPopupCreatedCallback(onPopupCreated);
+		const destroyed = mgr.AddPopupDestroyedCallback(onPopupDestroyed);
+		moveCallbackFirst(mgr.m_rgPopupCreatedCallbacks, onPopupCreated);
+		restore.push(() => { try { created?.Unregister?.(); } catch { /* ignore */ } });
+		restore.push(() => { try { destroyed?.Unregister?.(); } catch { /* ignore */ } });
+		backend.log('toast takeover installed');
+	} catch (e) {
+		uninstallTakeover();
+		backend.log(`toast takeover NOT installed (${e}); toasts stay native`);
+	}
+}
+
+export function uninstallTakeover(): void {
+	for (const fn of restore.splice(0)) { try { fn(); } catch { /* ignore */ } }
+	prepared.clear();
+	slots.length = 0;
+}
+
+/** Fire a real Steam achievement notification and style it as common/rare. Resolves
+ *  false when Steam never showed a toast for it (e.g. notifications are off). */
+export function testToast(rare: boolean, appid?: number): Promise<boolean> {
+	return new Promise<boolean>((resolve) => {
+		const store = w.NotificationStore;
+		if (typeof store?.TestAchievement !== 'function') { resolve(false); return; }
+		const mine = { rare, until: Date.now() + 4000, resolve };
+		forced = mine;
+		setTimeout(() => { if (forced === mine || (forced && forced.resolve === resolve)) { forced = null; resolve(false); } }, 4500);
+		try {
+			void store.TestAchievement(appid || 480);
+		} catch {
+			forced = null;
+			resolve(false);
+		}
+	});
+}

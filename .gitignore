@@ -1,0 +1,6 @@
+node_modules/
+**.exe
+.millennium
+settings.json
+cache/
+*.log

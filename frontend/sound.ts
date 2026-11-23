@@ -1,0 +1,63 @@
+// Achievement sounds (bundled or a file the user picked). The backend returns the
+// file as base64; we keep the decoded data: URI in memory and play it directly.
+// Steam's own achievement sound is skipped for the toasts we take over.
+
+import { backend } from './backend';
+import { SoundSlot, effectiveVolume, getSettings } from './settings';
+
+export const BUILTIN_PREFIX = 'builtin:';
+/** Sounds shipped in assets/sounds. */
+export const BUILTIN_SOUNDS = ['alert', 'chime', 'knock', 'marimba', 'ping', 'pop'];
+
+const MIME: Record<string, string> = {
+	mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', m4a: 'audio/mp4', flac: 'audio/flac', opus: 'audio/ogg',
+};
+
+const cache = new Map<string, string>(); // source -> data: URI
+let audio: HTMLAudioElement | undefined;
+
+/** Load (and remember) a sound source as a data: URI. */
+export async function preloadSound(source: string): Promise<string | undefined> {
+	if (!source) return undefined;
+	const hit = cache.get(source);
+	if (hit) return hit;
+	try {
+		let uri: string | undefined;
+		if (source.startsWith(BUILTIN_PREFIX)) {
+			const res = await backend.readAsset({ kind: 'sound', name: source.slice(BUILTIN_PREFIX.length) });
+			if (res.ok && res.data) uri = `data:audio/wav;base64,${res.data}`;
+		} else {
+			const res = await backend.readSoundFile({ path: source });
+			if (res.ok && res.data) uri = `data:${MIME[res.ext || ''] || 'audio/mpeg'};base64,${res.data}`;
+		}
+		if (uri) cache.set(source, uri);
+		return uri;
+	} catch {
+		return undefined;
+	}
+}
+
+function playUri(uri: string, volume: number): void {
+	try {
+		if (!audio) audio = new Audio();
+		audio.src = uri;
+		audio.volume = Math.max(0, Math.min(1, volume));
+		audio.currentTime = 0;
+		audio.play().catch(() => {});
+	} catch { /* ignore */ }
+}
+
+/** Play a slot value (the resolved per-game / preset sound). Returns true if it will play. */
+export function playSlot(slot?: SoundSlot): boolean {
+	if (!slot || !slot.enabled || !slot.path) return false;
+	const hit = cache.get(slot.path);
+	if (hit) playUri(hit, effectiveVolume(slot.volume));
+	else void preloadSound(slot.path).then((uri) => { if (uri) playUri(uri, effectiveVolume(slot.volume)); });
+	return true;
+}
+
+/** Warm the sounds of the looks currently in use so the first toast plays instantly. */
+export function preloadConfigured(): void {
+	const s = getSettings();
+	for (const sl of [s.soundCommon, s.soundRare]) if (sl.enabled && sl.path) void preloadSound(sl.path);
+}

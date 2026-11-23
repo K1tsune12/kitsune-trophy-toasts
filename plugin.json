@@ -1,0 +1,7 @@
+{
+	"$schema": "https://raw.githubusercontent.com/SteamClientHomebrew/Millennium/main/src/sys/plugin-schema.json",
+	"common_name": "Kitsune Trophy Toasts",
+	"name": "kitsune-trophy-toasts",
+	"description": "Big, animated achievement-unlock toasts with themes, presets, effects, fonts and sounds, and extra flair for rare achievements. Replaces Steam's small achievement popup on the desktop and in the in-game overlay. Works offline.",
+	"backendType": "lua"
+}

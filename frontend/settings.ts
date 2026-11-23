@@ -1,0 +1,274 @@
+// Settings model + persistence. The file lives in the plugin folder (settings.json,
+// written by the Lua backend); the frontend keeps a synchronous in-memory copy so
+// the toast path never waits on IPC.
+
+import { backend } from './backend';
+import { defaultFx, sanitizeFx } from './themes';
+import type { LookTier, Preset } from './presets';
+
+/** A configurable sound slot (common or rare). */
+export interface SoundSlot {
+	/** Play a sound for this tier at all. */
+	enabled: boolean;
+	/** "builtin:<id>" for a bundled sound, or an absolute file path. */
+	path: string;
+	/** Playback volume, 0..1. */
+	volume: number;
+}
+
+/** Per-game override: a preset id per tier (undefined = the default). */
+export interface GamePreset {
+	common?: string;
+	rare?: string;
+}
+
+export interface AchSettings {
+	/** Master switch: replace Steam's achievement toast with ours. */
+	enabled: boolean;
+	/** Use our toast for common achievements too (false = only rare ones). */
+	showForCommon: boolean;
+	/** An achievement is "rare" when its global unlock % is below this (Steam's own cutoff is 10). */
+	rareThreshold: number;
+	/** How long a common / rare toast stays on screen, milliseconds. */
+	durationCommonMs: number;
+	durationRareMs: number;
+	/** Card width in logical px (height adapts to content). */
+	width: number;
+	/** Where on screen the toast appears. */
+	position: string;
+	/** Card layout/arrangement. */
+	layout: string;
+	// --- look, per tier (ids reference themes.ts) ---
+	themeCommon: string;
+	themeRare: string;
+	animCommon: string;
+	animRare: string;
+	accentCommon: string;
+	accentRare: string;
+	ambientCommon: string;
+	ambientRare: string;
+	fontCommon: string;
+	fontRare: string;
+	fxColorCommon: string;
+	fxColorRare: string;
+	fxCommon: string[];
+	fxRare: string[];
+	soundCommon: SoundSlot;
+	soundRare: SoundSlot;
+	/** Master volume, 0..100, scales both slots. */
+	masterVolume: number;
+	/** Card background opacity, 0..100. */
+	bgOpacity: number;
+	/** Whole-card opacity, 0..100. */
+	cardOpacity: number;
+	/** Per-game look: appid -> { common?, rare? } preset ids. */
+	gamePresets: Record<string, GamePreset>;
+	/** Preset (per tier) for games without their own ('' = the Customize look). */
+	defaultPreset: GamePreset;
+	/** User-saved presets. Built-in ones live in presets.ts. */
+	customPresets: Preset[];
+	/** Write takeover details to the Millennium log. */
+	debug: boolean;
+}
+
+function slot(path: string): SoundSlot {
+	return { enabled: true, path, volume: 0.7 };
+}
+
+export const DEFAULT_SETTINGS: AchSettings = {
+	enabled: true,
+	showForCommon: true,
+	rareThreshold: 10,
+	durationCommonMs: 8000,
+	durationRareMs: 10000,
+	width: 440,
+	position: 'bottom-right',
+	layout: 'standard',
+	themeCommon: 'kitsune-glass',
+	themeRare: 'kitsune-gold',
+	animCommon: 'slide-up',
+	animRare: 'pop',
+	accentCommon: '',
+	accentRare: '',
+	ambientCommon: '',
+	ambientRare: '',
+	fontCommon: '',
+	fontRare: '',
+	fxColorCommon: '',
+	fxColorRare: '',
+	fxCommon: defaultFx('kitsune-glass', false),
+	fxRare: defaultFx('kitsune-gold', true),
+	soundCommon: slot('builtin:chime'),
+	soundRare: slot('builtin:marimba'),
+	masterVolume: 100,
+	bgOpacity: 92,
+	cardOpacity: 100,
+	gamePresets: {},
+	defaultPreset: {},
+	customPresets: [],
+	debug: false,
+};
+
+type Listener = (s: AchSettings) => void;
+const listeners = new Set<Listener>();
+let cache: AchSettings = { ...DEFAULT_SETTINGS };
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+function cleanGamePresets(raw: unknown): Record<string, GamePreset> {
+	const out: Record<string, GamePreset> = {};
+	if (!raw || typeof raw !== 'object') return out;
+	for (const [appid, v] of Object.entries(raw as Record<string, unknown>)) {
+		if (v && typeof v === 'object') {
+			const g = v as GamePreset;
+			const entry: GamePreset = {};
+			if (g.common) entry.common = String(g.common);
+			if (g.rare) entry.rare = String(g.rare);
+			if (entry.common || entry.rare) out[appid] = entry;
+		}
+	}
+	return out;
+}
+
+function hydrate(raw: Partial<AchSettings>): AchSettings {
+	const dp = raw.defaultPreset && typeof raw.defaultPreset === 'object' ? raw.defaultPreset : {};
+	return {
+		...DEFAULT_SETTINGS,
+		...raw,
+		fxCommon: sanitizeFx(Array.isArray(raw.fxCommon) ? raw.fxCommon : DEFAULT_SETTINGS.fxCommon),
+		fxRare: sanitizeFx(Array.isArray(raw.fxRare) ? raw.fxRare : DEFAULT_SETTINGS.fxRare),
+		soundCommon: { ...DEFAULT_SETTINGS.soundCommon, ...(raw.soundCommon ?? {}) },
+		soundRare: { ...DEFAULT_SETTINGS.soundRare, ...(raw.soundRare ?? {}) },
+		gamePresets: cleanGamePresets(raw.gamePresets),
+		defaultPreset: { ...(dp.common ? { common: dp.common } : {}), ...(dp.rare ? { rare: dp.rare } : {}) },
+		customPresets: Array.isArray(raw.customPresets) ? raw.customPresets : [],
+	};
+}
+
+/** Load the saved settings once at startup (defaults stay in place until then). */
+export async function initSettings(): Promise<AchSettings> {
+	try {
+		cache = hydrate(JSON.parse(await backend.loadSettings()) as Partial<AchSettings>);
+	} catch {
+		cache = { ...DEFAULT_SETTINGS };
+	}
+	listeners.forEach((l) => l(cache));
+	return cache;
+}
+
+export function getSettings(): AchSettings {
+	return cache;
+}
+
+function persist(next: AchSettings): AchSettings {
+	cache = next;
+	if (saveTimer) clearTimeout(saveTimer);
+	saveTimer = setTimeout(() => {
+		saveTimer = undefined;
+		backend.saveSettings(JSON.stringify(cache)).catch(() => {});
+	}, 350);
+	listeners.forEach((l) => l(next));
+	return next;
+}
+
+export function saveSettings(patch: Partial<AchSettings>): AchSettings {
+	return persist({ ...cache, ...patch });
+}
+
+/** Update one sound slot and persist. */
+export function saveSlot(which: 'soundCommon' | 'soundRare', patch: Partial<SoundSlot>): AchSettings {
+	return persist({ ...cache, [which]: { ...cache[which], ...patch } });
+}
+
+/** Assign (or clear, with '') a per-game preset for ONE tier. */
+export function setGamePreset(appid: number | string, tier: 'common' | 'rare', presetId: string): AchSettings {
+	const next = { ...cache.gamePresets };
+	const key = String(appid);
+	const entry: GamePreset = { ...(next[key] || {}) };
+	if (presetId) entry[tier] = presetId;
+	else delete entry[tier];
+	if (entry.common || entry.rare) next[key] = entry;
+	else delete next[key];
+	return saveSettings({ gamePresets: next });
+}
+
+/** Set (or clear, with '') the default preset for ONE tier. */
+export function setDefaultPreset(tier: 'common' | 'rare', presetId: string): AchSettings {
+	const next: GamePreset = { ...cache.defaultPreset };
+	if (presetId) next[tier] = presetId;
+	else delete next[tier];
+	return saveSettings({ defaultPreset: next });
+}
+
+let presetSeq = 0;
+function newPresetId(prefix: string): string {
+	presetSeq += 1;
+	return `${prefix}:${Date.now().toString(36)}${presetSeq}`;
+}
+
+/** Save the current look of ONE tier as a named preset. */
+export function saveTierPreset(name: string, tier: 'common' | 'rare', look: LookTier): AchSettings {
+	const preset = { id: newPresetId(tier === 'rare' ? 'r' : 'c'), name: name.trim() || 'Preset', scope: tier, [tier]: look } as Preset;
+	return saveSettings({ customPresets: [...cache.customPresets, preset] });
+}
+
+/** Save both tiers' current look as a named "master" preset. */
+export function saveMasterPreset(name: string, common: LookTier, rare: LookTier): AchSettings {
+	const preset: Preset = { id: newPresetId('m'), name: name.trim() || 'Preset', scope: 'both', common, rare };
+	return saveSettings({ customPresets: [...cache.customPresets, preset] });
+}
+
+/** Delete a saved preset and drop every reference to it. */
+export function deleteCustomPreset(id: string): AchSettings {
+	const customPresets = cache.customPresets.filter((p) => p.id !== id);
+	const gamePresets: Record<string, GamePreset> = {};
+	for (const [appid, g] of Object.entries(cache.gamePresets)) {
+		const entry: GamePreset = {};
+		if (g.common && g.common !== id) entry.common = g.common;
+		if (g.rare && g.rare !== id) entry.rare = g.rare;
+		if (entry.common || entry.rare) gamePresets[appid] = entry;
+	}
+	const defaultPreset: GamePreset = {};
+	if (cache.defaultPreset.common && cache.defaultPreset.common !== id) defaultPreset.common = cache.defaultPreset.common;
+	if (cache.defaultPreset.rare && cache.defaultPreset.rare !== id) defaultPreset.rare = cache.defaultPreset.rare;
+	return saveSettings({ customPresets, gamePresets, defaultPreset });
+}
+
+/** Merge presets read from an export file; returns how many were added. */
+export function importCustomPresets(list: unknown): number {
+	if (!Array.isArray(list)) return 0;
+	const have = new Set(cache.customPresets.map((p) => JSON.stringify([p.name, p.common, p.rare])));
+	const added: Preset[] = [];
+	const cleanTier = (t: unknown): LookTier | undefined => {
+		if (!t || typeof t !== 'object') return undefined;
+		const x = t as LookTier;
+		if (typeof x.theme !== 'string') return undefined;
+		return { ...x, fx: sanitizeFx(Array.isArray(x.fx) ? x.fx : []) };
+	};
+	for (const raw of list) {
+		if (!raw || typeof raw !== 'object') continue;
+		const p = raw as Preset;
+		const common = cleanTier(p.common);
+		const rare = cleanTier(p.rare);
+		if (!common && !rare) continue;
+		const name = String(p.name || 'Preset').slice(0, 60);
+		const key = JSON.stringify([name, common, rare]);
+		if (have.has(key)) continue;
+		have.add(key);
+		const scope = common && rare ? 'both' : rare ? 'rare' : 'common';
+		added.push({ id: newPresetId('i'), name, scope, ...(common ? { common } : {}), ...(rare ? { rare } : {}) });
+	}
+	if (added.length) saveSettings({ customPresets: [...cache.customPresets, ...added] });
+	return added.length;
+}
+
+/** Final playback volume (0..1) for a slot volume, after the master volume. */
+export function effectiveVolume(slotVolume: number): number {
+	const master = cache.masterVolume;
+	const scale = typeof master === 'number' && Number.isFinite(master) ? master / 100 : 1;
+	return Math.max(0, Math.min(1, slotVolume * scale));
+}
+
+export function subscribe(listener: Listener): () => void {
+	listeners.add(listener);
+	return () => { listeners.delete(listener); };
+}
