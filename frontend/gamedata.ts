@@ -45,6 +45,7 @@ async function fetchWithTimeout(url: string, ms: number): Promise<Response> {
 const pctCache = new Map<string, Record<string, number>>();
 const pctJobs = new Map<string, Promise<Record<string, number>>>();
 let netDownUntil = 0;
+const emptyUntil = new Map<string, number>();
 
 function extractAchievements(res: any): any[] {
 	if (!res) return [];
@@ -101,6 +102,7 @@ async function loadPct(k: string): Promise<Record<string, number>> {
 		map = out;
 	}
 	if (!isEmpty(map)) pctCache.set(k, map as Record<string, number>);
+	else emptyUntil.set(k, Date.now() + 10 * 60000);   // nothing known: don't ask again for a while
 	return map ?? {};
 }
 
@@ -109,6 +111,7 @@ export function ensurePct(appid: number | string): Promise<Record<string, number
 	const k = String(appid);
 	const hit = pctCache.get(k);
 	if (hit) return Promise.resolve(hit);
+	if ((emptyUntil.get(k) ?? 0) > Date.now()) return Promise.resolve({});
 	let job = pctJobs.get(k);
 	if (!job) {
 		job = loadPct(k).finally(() => { pctJobs.delete(k); });

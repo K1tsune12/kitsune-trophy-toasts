@@ -208,6 +208,8 @@ function releaseSlot(p: Prepared): void {
 
 function targetRect(p: Prepared): { x: number; y: number; width: number; height: number } {
 	const win = p.win;
+	// On the desktop this is the monitor's work area; inside the in-game overlay it is
+	// the game's own surface (both verified live), so one formula covers both.
 	const scr = win.screen || {};
 	const area = {
 		l: scr.availLeft || 0, t: scr.availTop || 0,
@@ -223,7 +225,6 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 		: pos.endsWith('right') ? area.l + area.w - MARGIN - cardW - PAD
 		: area.l + Math.round((area.w - width) / 2);
 	const y = pos.startsWith('bottom') ? area.t + area.h - MARGIN - p.cardH - PAD - stack
-		: pos === 'center' ? area.t + Math.round((area.h - height) / 2)
 		: area.t + MARGIN - PAD + stack;
 	return { x: Math.round(x), y: Math.round(y), width, height };
 }
@@ -345,6 +346,8 @@ function onPopupCreated(popup: any): void {
 					const fdoc = frame.contentDocument;
 					if (!fdoc) throw new Error('no frame document');
 					try { await Promise.race([(fdoc as any).fonts?.ready, new Promise((r) => setTimeout(r, 300))]); } catch { /* ignore */ }
+					// The icon may have arrived while this document was still loading.
+					if (p.iconUri) setIcon(p, p.iconUri);
 					const card = fdoc.getElementById('card');
 					const h = card ? card.offsetHeight : 0;
 					if (!h) throw new Error('card not measurable');

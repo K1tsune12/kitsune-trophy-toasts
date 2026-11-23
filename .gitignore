@@ -3,4 +3,5 @@ node_modules/
 .millennium
 settings.json
 cache/
+exports/
 *.log

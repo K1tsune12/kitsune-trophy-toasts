@@ -3,13 +3,14 @@
 
 import { definePlugin, IconsModule } from '@steambrew/client';
 
+import { backend } from './backend';
 import { ensureFont } from './fonts';
 import { ensurePct, initGameData, shutdownGameData } from './gamedata';
 import { initLanguage } from './i18n';
 import { version as PLUGIN_VERSION } from '../package.json';
 import { findPreset, presetPatchTier, resolveLook } from './presets';
 import { SettingsPanel } from './SettingsPanel';
-import { type AchSettings, getSettings, initSettings, saveSettings } from './settings';
+import { type AchSettings, getSettings, importCustomPresets, initSettings, saveSettings } from './settings';
 import { cachedSounds, preloadConfigured } from './sound';
 import { installTakeover, takeoverState, testToast, uninstallTakeover } from './takeover';
 
@@ -34,6 +35,13 @@ initGameData();
 	},
 	state: () => ({ ...takeoverState(), sounds: cachedSounds() }),
 	rarity: (appid: number) => ensurePct(appid),
+	exportPresets: () => backend.exportPresets(JSON.stringify({ app: 'kitsune-trophy-toasts', version: 1, presets: getSettings().customPresets }, null, 1)),
+	importPresets: async (path: string) => {
+		const res = await backend.importPresets({ path });
+		if (!res.ok || !res.data) return { ok: false, error: res.error };
+		const parsed = JSON.parse(res.data);
+		return { ok: true, added: importCustomPresets(Array.isArray(parsed) ? parsed : parsed?.presets) };
+	},
 };
 
 export default definePlugin(() => ({
