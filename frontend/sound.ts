@@ -15,6 +15,7 @@ const MIME: Record<string, string> = {
 
 const cache = new Map<string, string>(); // source -> data: URI
 let audio: HTMLAudioElement | undefined;
+let lastPlayedAt = 0;
 
 /** Load (and remember) a sound source as a data: URI. */
 export async function preloadSound(source: string): Promise<string | undefined> {
@@ -43,7 +44,7 @@ function playUri(uri: string, volume: number): void {
 		audio.src = uri;
 		audio.volume = Math.max(0, Math.min(1, volume));
 		audio.currentTime = 0;
-		audio.play().catch(() => {});
+		audio.play().then(() => { lastPlayedAt = Date.now(); }).catch(() => {});
 	} catch { /* ignore */ }
 }
 
@@ -60,4 +61,9 @@ export function playSlot(slot?: SoundSlot): boolean {
 export function preloadConfigured(): void {
 	const s = getSettings();
 	for (const sl of [s.soundCommon, s.soundRare]) if (sl.enabled && sl.path) void preloadSound(sl.path);
+}
+
+/** Which sources are loaded and when a sound last played (diagnostics). */
+export function cachedSounds(): { loaded: string[]; lastPlayedAt: number } {
+	return { loaded: Array.from(cache.keys()), lastPlayedAt };
 }

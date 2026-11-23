@@ -4,13 +4,14 @@
 import { definePlugin, IconsModule } from '@steambrew/client';
 
 import { ensureFont } from './fonts';
-import { initGameData, shutdownGameData } from './gamedata';
+import { ensurePct, initGameData, shutdownGameData } from './gamedata';
 import { initLanguage } from './i18n';
-import { resolveLook } from './presets';
+import { version as PLUGIN_VERSION } from '../package.json';
+import { findPreset, presetPatchTier, resolveLook } from './presets';
 import { SettingsPanel } from './SettingsPanel';
-import { initSettings } from './settings';
-import { preloadConfigured } from './sound';
-import { installTakeover, uninstallTakeover } from './takeover';
+import { type AchSettings, getSettings, initSettings, saveSettings } from './settings';
+import { cachedSounds, preloadConfigured } from './sound';
+import { installTakeover, takeoverState, testToast, uninstallTakeover } from './takeover';
 
 void initLanguage();
 void initSettings().then((s) => {
@@ -21,6 +22,20 @@ void initSettings().then((s) => {
 installTakeover();
 initGameData();
 
+// Small diagnostics / scripting hook (handy for support and automated tests).
+(window as any).__kitsuneTrophyToasts = {
+	version: PLUGIN_VERSION,
+	test: (rare: boolean, appid?: number) => testToast(!!rare, appid),
+	settings: () => getSettings(),
+	save: (patch: Partial<AchSettings>) => saveSettings(patch),
+	applyPreset: (id: string) => {
+		const p = findPreset(id);
+		return p ? saveSettings({ ...presetPatchTier(p, false), ...presetPatchTier(p, true) }) : null;
+	},
+	state: () => ({ ...takeoverState(), sounds: cachedSounds() }),
+	rarity: (appid: number) => ensurePct(appid),
+};
+
 export default definePlugin(() => ({
 	title: 'Kitsune Trophy Toasts',
 	icon: <IconsModule.Settings />,
@@ -28,5 +43,6 @@ export default definePlugin(() => ({
 	onDismount() {
 		uninstallTakeover();
 		shutdownGameData();
+		delete (window as any).__kitsuneTrophyToasts;
 	},
 }) as any);

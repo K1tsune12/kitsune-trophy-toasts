@@ -34,7 +34,7 @@ const MARGIN = 18;          // gap between the card and the screen edge, px
 const STACK_GAP = 10;       // gap between stacked toasts, px
 const STEAM_FADE_MS = 300;  // Steam's own fade-in and fade-out states around the toast
 const EXIT_MS = 360;        // our exit animation (kf_out .34s) + a frame
-const READY_DEADLINE_MS = 1200;
+const READY_DEADLINE_MS = 1600;
 const EST_CARD_H = 96;
 
 interface Unlock {
@@ -49,6 +49,8 @@ interface Unlock {
 
 interface Prepared {
 	key: string;                 // notificationID
+	unlock: Unlock;
+	iconUri?: string;
 	data: ToastData;
 	opts: ToastOptions;
 	sound?: SoundSlot;
@@ -65,6 +67,7 @@ interface Prepared {
 	failed: boolean;
 	exitTimer?: ReturnType<typeof setTimeout>;
 	place?: () => void;
+	giveBackWindow?: () => void;   // undo our resize/move (Steam's own toast shows again)
 }
 
 const prepared = new Map<string, Prepared>();
@@ -98,6 +101,34 @@ function decode(n: any): Unlock | null {
 }
 
 // --- step 1: a notification is handed to the toast stack ---------------------------
+/** Decide the tier and build the toast's data/options for a (possibly unknown) rarity. */
+function decide(p: Prepared, n: any, pct: number | undefined, test: boolean): boolean {
+	const s = getSettings();
+	const a = p.unlock;
+	let rare = typeof pct === 'number' ? pct < s.rareThreshold : false;
+	let name = a.name || t('toast.unlocked');
+	if (test) {
+		rare = p.opts.rare;
+		pct = rare ? 2.3 : 47.5;
+		name = rare ? t('toast.sampleRare') : t('toast.sampleCommon');
+	} else if (!rare && !s.showForCommon) {
+		return false;                              // common unlocks stay with Steam
+	}
+	const look = resolveLook(s, rare, a.appid);
+	p.opts = buildOpts(s, rare, look);
+	p.sound = look.sound;
+	p.data = {
+		name,
+		icon: test ? undefined : (p.iconUri || a.image || undefined),
+		pct,
+		rarityText: typeof pct === 'number' ? t('toast.rarity', { pct: fmtPct(pct) }) : undefined,
+	};
+	p.visibleMs = Math.max(2500, p.opts.durationMs);
+	// Steam adds its own fade-in + fade-out states around the display time.
+	n.nToastDurationMS = Math.max(500, p.visibleMs - 2 * STEAM_FADE_MS);
+	return true;
+}
+
 function onPopped(n: any): void {
 	if (!n || n.eType !== ACHIEVEMENT_ETYPE) return;
 	const s = getSettings();
@@ -107,44 +138,58 @@ function onPopped(n: any): void {
 	if (!a || !a.achieved) return;
 
 	const test = forced && Date.now() < forced.until ? forced : null;
-	let pct: number | undefined = knownPct(a.appid, a.id) ?? (a.pct > 0 ? a.pct : undefined);
-	let rare = typeof pct === 'number' ? pct < s.rareThreshold : false;
-	let name = a.name || t('toast.unlocked');
-	if (test) {
-		rare = test.rare;
-		pct = rare ? 2.3 : 47.5;
-		name = rare ? t('toast.sampleRare') : t('toast.sampleCommon');
-	} else if (!rare && !s.showForCommon) {
-		return;
-	}
-
-	const look = resolveLook(s, rare, a.appid);
-	const opts = buildOpts(s, rare, look);
-	const data: ToastData = {
-		name,
-		icon: test ? undefined : a.image || undefined,
-		pct,
-		rarityText: typeof pct === 'number' ? t('toast.rarity', { pct: fmtPct(pct) }) : undefined,
-	};
-	const visibleMs = Math.max(2500, opts.durationMs);
-	// Steam adds its own fade-in + fade-out states around the display time.
-	n.nToastDurationMS = Math.max(500, visibleMs - 2 * STEAM_FADE_MS);
-
+	const steamMs = n.nToastDurationMS;
 	const p: Prepared = {
-		key: String(n.notificationID), data, opts, sound: look.sound, visibleMs, createdAt: Date.now(),
-		assets: Promise.resolve(), slot: -1, cardH: EST_CARD_H, ready: false, showAsked: false, started: false, failed: false,
+		key: String(n.notificationID), unlock: a, data: { name: a.name }, opts: buildOpts(s, !!test?.rare, resolveLook(s, !!test?.rare, a.appid)),
+		visibleMs: 0, createdAt: Date.now(), assets: Promise.resolve(), slot: -1, cardH: EST_CARD_H,
+		ready: false, showAsked: false, started: false, failed: false,
 	};
-	p.assets = Promise.all([
-		ensureFont(look.font),
-		data.icon ? iconDataUri(data.icon).then((uri) => { if (uri) p.data = { ...p.data, icon: uri }; }) : Promise.resolve(),
-		look.sound?.enabled && look.sound.path ? preloadSound(look.sound.path) : Promise.resolve(),
-	]).catch(() => {});
+	const known = knownPct(a.appid, a.id) ?? (a.pct > 0 ? a.pct : undefined);
+	// Rarity unknown yet (first unlock since the game started, or the client had no
+	// cached stats): take the toast over now, look the rarity up while Steam builds
+	// the popup, and hand it back if it turns out to be a common one we don't show.
+	const pending = known === undefined && !test && !!a.appid;
+	if (!decide(p, n, known, !!test) && !pending) return;
+	if (pending && !s.showForCommon) n.nToastDurationMS = steamMs;
+
+	const warm = () => Promise.all([
+		ensureFont(p.opts.font),
+		!test && a.image ? iconDataUri(a.image).then((uri) => { if (uri) setIcon(p, uri); }) : Promise.resolve(),
+		p.sound?.enabled && p.sound.path ? preloadSound(p.sound.path) : Promise.resolve(),
+	]);
+	p.assets = (async () => {
+		if (pending) {
+			await Promise.race([ensurePct(a.appid), new Promise((r) => setTimeout(r, 800))]);
+			if (!decide(p, n, knownPct(a.appid, a.id), false)) {
+				n.nToastDurationMS = steamMs;
+				if (p.win) handBack(p, 'common unlock, not shown');
+				else prepared.delete(p.key);
+				p.failed = true;
+				return;
+			}
+		}
+		await warm();
+	})().catch(() => {});
 	prepared.set(p.key, p);
 	if (test) forced = { ...test, until: 0 };
-	if (a.appid && !test) void ensurePct(a.appid);
-	dlog(`prepared ${p.key} app=${a.appid} rare=${rare} pct=${pct}`);
+	dlog(`prepared ${p.key} app=${a.appid} rare=${p.opts.rare} pct=${known}`);
 	// Steam may drop a toast before creating its popup; don't keep stale entries.
 	setTimeout(() => { if (prepared.get(p.key) === p && !p.win) prepared.delete(p.key); }, 60000);
+}
+
+/** The icon arrived as a data: URI — use it, also in a card that is already built. */
+function setIcon(p: Prepared, uri: string): void {
+	p.iconUri = uri;
+	p.data = { ...p.data, icon: uri };
+	try {
+		const wrap = p.frame?.contentDocument?.querySelector('.icwrap');
+		if (!wrap) return;
+		const img = wrap.ownerDocument.createElement('img');
+		img.className = 'ic';
+		img.src = uri;
+		const old = wrap.querySelector('.ic');
+		if (old) old.replaceWith(img);
+	} catch { /* ignore */ }
 }
 
 // --- geometry ---------------------------------------------------------------------
@@ -201,9 +246,11 @@ function frameDocument(p: Prepared): string {
 function handBack(p: Prepared, why: string): void {
 	if (p.failed) return;
 	p.failed = true;
-	dlog(`hand back ${p.key}: ${why}`);
+	lastToast = { key: p.key, rare: p.opts.rare, name: p.data.name, started: p.started, failed: true, cardH: p.cardH, at: Date.now() };
+	backend.log(`hand back ${p.key}: ${why}`);
 	try { p.frame?.remove(); } catch { /* ignore */ }
 	try { p.win?.document?.getElementById('ktt-style')?.remove(); } catch { /* ignore */ }
+	try { p.giveBackWindow?.(); } catch { /* ignore */ }
 	if (p.exitTimer) clearTimeout(p.exitTimer);
 	releaseSlot(p);
 	prepared.delete(p.key);
@@ -224,6 +271,7 @@ function start(p: Prepared): void {
 		} catch { /* ignore */ }
 	}, Math.max(400, p.visibleMs - EXIT_MS));
 	if (forced?.resolve) { forced.resolve(true); forced = null; }
+	lastToast = { key: p.key, rare: p.opts.rare, name: p.data.name, started: true, failed: false, cardH: p.cardH, at: Date.now() };
 	dlog(`started ${p.key}`);
 }
 
@@ -247,6 +295,12 @@ function onPopupCreated(popup: any): void {
 		const rawMove = sc.Window.MoveTo.bind(sc.Window);
 		const rawResize = sc.Window.ResizeTo.bind(sc.Window);
 		let dpiArg: unknown = false;
+		const steamSize = [win.outerWidth, win.outerHeight];
+		let steamXY: [number, number] | null = null;
+		p.giveBackWindow = () => {
+			if (steamSize[0] > 0 && steamSize[1] > 0) rawResize(steamSize[0], steamSize[1], false);
+			if (steamXY) rawMove(steamXY[0], steamXY[1], dpiArg);
+		};
 		p.place = () => {
 			if (p.failed) return;
 			const r = targetRect(p);
@@ -254,8 +308,9 @@ function onPopupCreated(popup: any): void {
 			try { rawMove(r.x, r.y, dpiArg); } catch { /* ignore */ }
 		};
 		sc.Window.MoveTo = (x: number, y: number, ...rest: unknown[]) => {
-			if (p.failed) return rawMove(x, y, ...rest);
 			if (rest.length) dpiArg = rest[0];
+			steamXY = [x, y];
+			if (p.failed) return rawMove(x, y, ...rest);
 			const r = targetRect(p);
 			return rawMove(r.x, r.y, dpiArg);
 		};
@@ -304,7 +359,7 @@ function onPopupCreated(popup: any): void {
 		});
 		// The font/icon were warmed since the notification was prepared; give them a
 		// brief moment, then build the card with whatever is ready.
-		void Promise.race([p.assets, new Promise((r) => setTimeout(r, 500))]).then(() => {
+		void Promise.race([p.assets, new Promise((r) => setTimeout(r, 1000))]).then(() => {
 			if (p.failed) return;
 			try {
 				frame.srcdoc = frameDocument(p);
@@ -384,7 +439,7 @@ export function installTakeover(attempt = 0): void {
 				if (p && p.win && !p.failed) {
 					p.showAsked = true;
 					if (p.ready) start(p);
-					else setTimeout(() => { if (!p.started && !p.failed) { if (p.ready) start(p); else handBack(p, 'card not ready in time'); } }, 900);
+					else setTimeout(() => { if (!p.started && !p.failed) { if (p.ready) start(p); else handBack(p, 'card not ready in time'); } }, 1500);
 					if (p.sound?.enabled && p.sound.path) return undefined;   // ours replaces it
 				}
 			}
@@ -400,6 +455,13 @@ export function installTakeover(attempt = 0): void {
 		uninstallTakeover();
 		backend.log(`toast takeover NOT installed (${e}); toasts stay native`);
 	}
+}
+
+let lastToast: { key: string; rare: boolean; name: string; started: boolean; failed: boolean; cardH: number; at: number } | null = null;
+
+/** Installed? + the last toast we handled (diagnostics). */
+export function takeoverState(): { installed: boolean; active: number; last: typeof lastToast } {
+	return { installed: restore.length > 0, active: prepared.size, last: lastToast };
 }
 
 export function uninstallTakeover(): void {

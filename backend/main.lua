@@ -175,6 +175,25 @@ function CacheMissing(payload)
     return json.encode({ missing = missing })
 end
 
+-- Global unlock percentages for an app, from Steam's public Web API. Done here
+-- because the Steam client's browser context cannot reach api.steampowered.com
+-- (cross-origin). Only the appid is sent. Returns the response body untouched.
+local ok_http, http = pcall(require, "http")
+
+function FetchRarity(payload)
+    local p = decode(payload)
+    local appid = p and tostring(p.appid or "")
+    if not appid or not appid:match("^%d+$") then return fail("invalid appid") end
+    if not ok_http then return fail("http module unavailable") end
+    local url = "https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v0002/?gameid="
+        .. appid .. "&format=json"
+    local ok, response, err = pcall(http.get, url, { timeout = 4 })
+    if not ok then return fail(tostring(response)) end
+    if not response then return fail(tostring(err or "request failed")) end
+    if response.status ~= 200 then return fail("HTTP " .. tostring(response.status)) end
+    return json.encode({ ok = true, data = response.body })
+end
+
 -- Saved presets <-> a JSON file. Export goes to exports/ inside the plugin folder.
 function ExportPresets(payload)
     if type(payload) ~= "string" or #payload > MAX_TEXT_BYTES or not decode(payload) then

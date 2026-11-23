@@ -39,8 +39,8 @@ async function fetchWithTimeout(url: string, ms: number): Promise<Response> {
 }
 
 // --- rarity ---------------------------------------------------------------------
-// Sources, in order: Steam's public Web API (only the appid leaves the PC), our disk
-// cache of it, the Steam client's own cached value. The unlock notification also
+// Sources, in order: Steam's public Web API (via the backend; only the appid leaves
+// the PC), our disk cache of it, the Steam client's own cached value. The unlock notification also
 // carries a percentage, used when none of these has the achievement.
 const pctCache = new Map<string, Record<string, number>>();
 const pctJobs = new Map<string, Promise<Record<string, number>>>();
@@ -65,11 +65,11 @@ async function loadPct(k: string): Promise<Record<string, number>> {
 	let map: Record<string, number> | undefined;
 	if (navigator.onLine !== false && Date.now() >= netDownUntil) {
 		try {
-			const r = await fetchWithTimeout(
-				`https://api.steampowered.com/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v0002/?gameid=${Number(k)}&format=json`, 2500);
-			if (r.ok) {
-				const j = await r.json();
-				const rows = j?.achievementpercentages?.achievements || [];
+			// The request goes through the backend: the client's browser context cannot
+			// reach api.steampowered.com (cross-origin).
+			const res = await backend.fetchRarity({ appid: Number(k) });
+			if (res.ok && res.data) {
+				const rows = JSON.parse(res.data)?.achievementpercentages?.achievements || [];
 				const pct: Record<string, number> = {};
 				for (const x of rows) {
 					const p = parseFloat(x?.percent);
@@ -77,6 +77,8 @@ async function loadPct(k: string): Promise<Record<string, number>> {
 				}
 				map = pct;
 				if (!isEmpty(pct)) backend.cachePut({ ns: 'rarity', key: k, data: JSON.stringify(pct) }).catch(() => {});
+			} else {
+				netDownUntil = Date.now() + 60000;
 			}
 		} catch {
 			netDownUntil = Date.now() + 60000;
