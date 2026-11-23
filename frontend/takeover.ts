@@ -24,7 +24,7 @@ import { t } from './i18n';
 import { buildOpts, resolveLook } from './presets';
 import { SoundSlot, getSettings } from './settings';
 import { playSlot, preloadSound } from './sound';
-import { ToastData, ToastOptions, renderToastHtml } from './toast';
+import { ToastData, ToastOptions, keepOutlineFitted, renderToastHtml } from './toast';
 
 const w = window as any;
 
@@ -36,6 +36,8 @@ const STEAM_FADE_MS = 300;  // Steam's own fade-in and fade-out states around th
 const EXIT_MS = 360;        // our exit animation (kf_out .34s) + a frame
 const READY_DEADLINE_MS = 1600;
 const EST_CARD_H = 96;
+const REF_W = 1920;         // the card's size is defined for a 1920x1080 screen at 100%
+const REF_H = 1080;
 
 interface Unlock {
 	id: string;
@@ -60,6 +62,7 @@ interface Prepared {
 	win?: any;
 	frame?: HTMLIFrameElement;
 	slot: number;
+	k: number;                   // on-screen scale of the card in this window (CSS)
 	cardH: number;
 	ready: boolean;
 	showAsked: boolean;
@@ -67,6 +70,7 @@ interface Prepared {
 	failed: boolean;
 	exitTimer?: ReturnType<typeof setTimeout>;
 	place?: () => void;
+	applyScale?: () => void;       // push p.k into the window's frame style
 	giveBackWindow?: () => void;   // undo our resize/move (Steam's own toast shows again)
 }
 
@@ -141,7 +145,7 @@ function onPopped(n: any): void {
 	const steamMs = n.nToastDurationMS;
 	const p: Prepared = {
 		key: String(n.notificationID), unlock: a, data: { name: a.name }, opts: buildOpts(s, !!test?.rare, resolveLook(s, !!test?.rare, a.appid)),
-		visibleMs: 0, createdAt: Date.now(), assets: Promise.resolve(), slot: -1, cardH: EST_CARD_H,
+		visibleMs: 0, createdAt: Date.now(), assets: Promise.resolve(), slot: -1, k: 1, cardH: EST_CARD_H,
 		ready: false, showAsked: false, started: false, failed: false,
 	};
 	const known = knownPct(a.appid, a.id) ?? (a.pct > 0 ? a.pct : undefined);
@@ -206,7 +210,27 @@ function releaseSlot(p: Prepared): void {
 	while (slots.length && !slots[slots.length - 1]) slots.pop();
 }
 
-function targetRect(p: Prepared): { x: number; y: number; width: number; height: number } {
+/** On-screen scale of the card in a toast window, in that window's CSS pixels.
+ *
+ *  A toast window's CSS pixel already follows the display scaling of its screen
+ *  (devicePixelRatio 1.5 at 150%), and `screen` is that screen in CSS pixels: the
+ *  monitor on the desktop, the game's own surface inside the in-game overlay. So
+ *  screen size / 1920x1080 is exactly "how much bigger than a plain 1080p screen",
+ *  whatever mix of resolution and scaling produced it: the card keeps the same share
+ *  of the screen on a 1080p monitor, a 4K one at 100% or 200%, or a game running at
+ *  720p. With auto-scale off the card follows the display scaling alone. */
+function cardScale(win: any): number {
+	const s = getSettings();
+	let k = Math.max(40, Math.min(250, Number(s.scale) || 100)) / 100;
+	if (s.autoScale !== false) {
+		const sw = Number(win?.screen?.width) || 0;
+		const sh = Number(win?.screen?.height) || 0;
+		if (sw > 0 && sh > 0) k *= Math.min(sw / REF_W, sh / REF_H);
+	}
+	return Math.max(0.3, Math.min(4, k));
+}
+
+function targetRect(p: Prepared): { x: number; y: number; width: number; height: number; cardW: number } {
 	const win = p.win;
 	// On the desktop this is the monitor's work area; inside the in-game overlay it is
 	// the game's own surface (both verified live), so one formula covers both.
@@ -215,18 +239,25 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 		l: scr.availLeft || 0, t: scr.availTop || 0,
 		w: scr.availWidth || scr.width || 1920, h: scr.availHeight || scr.height || 1080,
 	};
-	const cardW = Math.min(p.opts.width, area.w - 2 * MARGIN);
-	const width = Math.round(cardW + 2 * PAD);
-	const height = Math.round(p.cardH + 2 * PAD);
-	const pos = p.opts.position || 'bottom-right';
+	// The card document is laid out at its own size and the frame is scaled by k, so
+	// everything below is (document px) * k = window px.
+	// Steam creates the popup on one screen and then moves it to its own (another
+	// monitor, or the game's surface), so the scale is re-read every time.
+	const fresh = cardScale(win);
+	if (Math.abs(fresh - p.k) > 0.0005) { p.k = fresh; p.applyScale?.(); }
+	const k = p.k || 1;
+	const cardW = Math.min(p.opts.width, area.w / k - 2 * MARGIN);
+	const width = Math.round((cardW + 2 * PAD) * k);
+	const height = Math.round((p.cardH + 2 * PAD) * k);
+	const pos = p.opts.position || 'top-center';
 	let stack = 0;
-	for (let i = 0; i < p.slot; i++) stack += (slots[i]?.cardH ?? EST_CARD_H) + STACK_GAP;
-	const x = pos.endsWith('left') ? area.l + MARGIN - PAD
-		: pos.endsWith('right') ? area.l + area.w - MARGIN - cardW - PAD
-		: area.l + Math.round((area.w - width) / 2);
-	const y = pos.startsWith('bottom') ? area.t + area.h - MARGIN - p.cardH - PAD - stack
-		: area.t + MARGIN - PAD + stack;
-	return { x: Math.round(x), y: Math.round(y), width, height };
+	for (let i = 0; i < p.slot; i++) stack += ((slots[i]?.cardH ?? EST_CARD_H) + STACK_GAP) * (slots[i]?.k ?? k);
+	const x = pos.endsWith('left') ? area.l + (MARGIN - PAD) * k
+		: pos.endsWith('right') ? area.l + area.w - (MARGIN + cardW + PAD) * k
+		: area.l + (area.w - width) / 2;
+	const y = pos.startsWith('bottom') ? area.t + area.h - (MARGIN + p.cardH + PAD) * k - stack
+		: area.t + (MARGIN - PAD) * k + stack;
+	return { x: Math.round(x), y: Math.round(y), width, height, cardW };
 }
 
 // --- step 2: Steam created the popup for it -----------------------------------------
@@ -234,14 +265,30 @@ const TOAST_NAME = /^notificationtoasts_(?:uid\d+-)?(\d+)/;
 
 function frameDocument(p: Prepared): string {
 	const cardW = p.opts.width;
-	const extra = '<style>' +
-		`html,body{height:100%;}.wrap{padding:${PAD}px!important;min-height:100%!important;}` +
-		`.cardwrap{width:${cardW}px!important;max-width:100%;}` +
+	const extra = `<style id="ktt-zoom">html{zoom:${p.k};}</style>` + '<style>' +
+		`html,body{height:100%;}.wrap{padding:${PAD}px!important;min-height:100%!important;` +
+		'justify-content:flex-start!important;align-items:flex-start!important;}' +
+		`.cardwrap{width:${cardW}px!important;max-width:none!important;flex:0 0 auto!important;}` +
 		'html.ktt-wait *,html.ktt-wait *::before,html.ktt-wait *::after{animation-play-state:paused!important;}' +
 		'</style>';
 	return renderToastHtml(p.data, p.opts)
 		.replace('<html>', '<html class="ktt-wait">')
 		.replace('</head>', `${extra}</head>`);
+}
+
+/** The card's height in its own (unzoomed) CSS pixels. Engines differ on whether
+ *  layout queries inside a zoomed document are reported zoomed, so the wrapper's known
+ *  width gives the ratio. */
+function cardHeight(p: Prepared, fdoc: Document): number {
+	const card = fdoc.getElementById('card');
+	const wrap = fdoc.querySelector('.cardwrap') as HTMLElement | null;
+	if (!card) return 0;
+	// Layout sizes, not the bounding box: the entrance animation's first frame may
+	// scale the card, and a box measured then would be too big.
+	const h = card.offsetHeight;
+	const declared = parseFloat(wrap?.style.width || '') || p.opts.width;
+	const seen = wrap ? wrap.offsetWidth : 0;
+	return seen > 0 && declared > 0 ? Math.round((h * declared) / seen) : Math.round(h);
 }
 
 function handBack(p: Prepared, why: string): void {
@@ -290,6 +337,7 @@ function onPopupCreated(popup: any): void {
 			return;
 		}
 		p.win = win;
+		p.k = cardScale(win);
 		p.slot = claimSlot(p);
 
 		// Every move Steam (or another plugin) makes lands on our spot instead.
@@ -302,11 +350,26 @@ function onPopupCreated(popup: any): void {
 			if (steamSize[0] > 0 && steamSize[1] > 0) rawResize(steamSize[0], steamSize[1], false);
 			if (steamXY) rawMove(steamXY[0], steamXY[1], dpiArg);
 		};
-		p.place = () => {
+		let narrowed = false;
+		const placeNow = () => {
 			if (p.failed) return;
 			const r = targetRect(p);
+			// A screen narrower than the card: the card shrinks to fit it.
+			if (narrowed || r.cardW < p.opts.width - 0.5) {
+				narrowed = true;
+				try {
+					const wrap = p.frame?.contentDocument?.querySelector('.cardwrap') as HTMLElement | null;
+					wrap?.style.setProperty('width', `${Math.floor(r.cardW)}px`, 'important');
+				} catch { /* ignore */ }
+			}
 			try { rawResize(r.width, r.height, false); } catch { /* ignore */ }
 			try { rawMove(r.x, r.y, dpiArg); } catch { /* ignore */ }
+		};
+		p.place = () => {
+			placeNow();
+			// `screen` only describes the final screen once the window has landed on
+			// it; settle with a few follow-up passes (no-ops when nothing changed).
+			for (const ms of [80, 250, 600]) setTimeout(placeNow, ms);
 		};
 		sc.Window.MoveTo = (x: number, y: number, ...rest: unknown[]) => {
 			if (rest.length) dpiArg = rest[0];
@@ -334,6 +397,15 @@ function onPopupCreated(popup: any): void {
 			'#popup_target,body>*:not(#ktt-frame){display:none!important;}' +
 			'#ktt-frame{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;display:block!important;}';
 		(doc.head || doc.documentElement).appendChild(style);
+		// The card document is zoomed (a layout zoom, like the browser's own): text and
+		// effects are laid out and drawn at the final size, so they stay sharp.
+		p.applyScale = () => {
+			try {
+				const fdoc = p.frame?.contentDocument;
+				const z = fdoc?.getElementById('ktt-zoom');
+				if (z) z.textContent = `html{zoom:${p.k};}`;
+			} catch { /* ignore */ }
+		};
 		p.place();
 
 		const frame = doc.createElement('iframe');
@@ -348,11 +420,23 @@ function onPopupCreated(popup: any): void {
 					try { await Promise.race([(fdoc as any).fonts?.ready, new Promise((r) => setTimeout(r, 300))]); } catch { /* ignore */ }
 					// The icon may have arrived while this document was still loading.
 					if (p.iconUri) setIcon(p, p.iconUri);
+					keepOutlineFitted(fdoc);
 					const card = fdoc.getElementById('card');
-					const h = card ? card.offsetHeight : 0;
+					const h = cardHeight(p, fdoc);
 					if (!h) throw new Error('card not measurable');
 					p.cardH = h;
 					p.place?.();
+					// A late font, a longer text or a narrowed card changes the height:
+					// follow it, so the window always fits the card exactly.
+					try {
+						const RO = (frame.contentWindow as any)?.ResizeObserver;
+						if (RO && card) {
+							new RO(() => {
+								const now = cardHeight(p, fdoc);
+								if (now && Math.abs(now - p.cardH) > 1 && !p.failed) { p.cardH = now; p.place?.(); }
+							}).observe(card);
+						}
+					} catch { /* keep the measured height */ }
 					p.ready = true;
 					if (p.showAsked) start(p);
 				} catch (e) {

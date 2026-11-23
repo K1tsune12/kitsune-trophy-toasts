@@ -339,3 +339,30 @@ export function renderPreviewHtml(data: ToastData, opts: ToastOptions): string {
   const { fontImp, style, body } = buildParts(data, opts);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${fontImp}${DOC_RESET}html,body{background:linear-gradient(135deg,#1b1d22,#0c0d10)!important;}${style}</style></head><body>${body}</body></html>`;
 }
+
+/** Keep the outline effect's rectangle the size of the card.
+ *
+ *  The outline is an SVG <rect> sized with percentages. Chromium resolves those once
+ *  and does not update them when the card's box changes afterwards (the window is
+ *  resized after the first layout, the preview column changes width), which leaves a
+ *  stale rectangle beside the card. The documents run no scripts, so the host calls
+ *  this once per document. */
+export function keepOutlineFitted(doc: Document | null | undefined): void {
+  try {
+    const view = doc?.defaultView as any;
+    const wrap = doc?.querySelector('.cardwrap') as HTMLElement | null;
+    if (!doc || !view?.ResizeObserver || !wrap) return;
+    const fit = () => {
+      const cs = view.getComputedStyle(wrap);
+      const w = parseFloat(cs.width);
+      const h = parseFloat(cs.height);
+      if (!(w > 2) || !(h > 2)) return;
+      doc.querySelectorAll('.edgefx rect').forEach((r) => {
+        (r as SVGElement).style.width = `${w - 1.5}px`;
+        (r as SVGElement).style.height = `${h - 1.5}px`;
+      });
+    };
+    new view.ResizeObserver(fit).observe(wrap);
+    fit();
+  } catch { /* cosmetic only */ }
+}

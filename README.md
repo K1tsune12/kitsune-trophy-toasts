@@ -21,7 +21,7 @@ It is the desktop port of [Decky Trophy Toasts](https://github.com/K1tsune12/dec
 You need [Millennium](https://steambrew.app) installed first.
 
 ### Option A - from a release (no build)
-1. Download `kitsune-trophy-toasts-v*.zip` from the [releases page](https://github.com/K1tsune12/kitsune-trophy-toasts/releases), once a release is published.
+1. Download `kitsune-trophy-toasts-v*.zip` from the [releases page](https://github.com/K1tsune12/kitsune-trophy-toasts/releases).
 2. Extract it into Steam's Millennium plugins folder, so you end up with a `kitsune-trophy-toasts` folder inside it:
    - Windows: `C:\Program Files (x86)\Steam\millennium\plugins\`
    - Use your own Steam install path if it differs.
@@ -38,13 +38,13 @@ You need [Millennium](https://steambrew.app) installed first.
 3. Restart Steam and enable it in Millennium > Plugins.
 
 ## Configure
-Open Millennium, go to Plugins, find Kitsune Trophy Toasts and click Configure. The live preview stays on top; pick **Common** or **Rare** to choose which tier you are editing, then use the sections below it:
+Open Millennium, go to Plugins, find Kitsune Trophy Toasts and click Configure, then **Open the Studio**: the full editor in a large window of its own, with the live preview on the left and the tabs on the right (the same editor can also be opened inline on the page). Pick **Common** or **Rare** to choose which tier you are editing:
 
 - **Look** - presets and every visual option for the selected tier.
 - **Sounds** - the sound of the selected tier and the master volume.
 - **Presets** - save the current style under a name, apply/delete saved ones, export/import.
-- **General** - on/off, show for common achievements, rare threshold, position, layout, width, transparency, language.
-- **Per game** - the default preset and the preset of the game that is running.
+- **General** - on/off, show for common achievements, rare threshold, position (top center by default), layout, width, size, adapt-to-screen scaling (the card keeps the same share of the screen at any resolution and display scaling), transparency, language.
+- **Per game** - the default preset, and a preset for any game in your library (pick it from the list or search for it).
 - **Advanced** - debug logging and a check for updates button.
 
 The **Test common toast** / **Test rare toast** buttons fire a real Steam achievement notification with sample data, so you see exactly what an unlock will look like. Changes save automatically.
@@ -52,7 +52,7 @@ The **Test common toast** / **Test rare toast** buttons fire a real Steam achiev
 ## Requirements and limitations
 - Steam's own achievement notifications must be **on** (Steam > Settings > Notifications). The plugin restyles that toast; if Steam does not show one, there is nothing to take over.
 - Desktop mode only. Big Picture / Gamepad UI builds its toasts differently and keeps Steam's native popup.
-- Tested on the desktop and in the in-game overlay of a windowed game. Exclusive fullscreen has not been tested; it should behave the same, since the overlay draws the toast inside the game's own frame.
+- Tested on the desktop and in the in-game overlay of a fullscreen game (2560x1440 at 150% display scaling) and of a windowed one. Exclusive fullscreen has not been tested separately; it should behave the same, since the overlay draws the toast inside the game's own frame.
 - When a game has no Steam overlay and covers the whole screen, Steam itself drops desktop notifications — that is Steam's behaviour, not something this plugin changes.
 - Progress notifications ("3 / 10") are left to Steam; only actual unlocks get the card.
 - A toast window has nothing behind it to blur, so there is no frosted-glass option here (the Deck version has one for the Steam UI).

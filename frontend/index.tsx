@@ -9,7 +9,7 @@ import { ensurePct, initGameData, shutdownGameData } from './gamedata';
 import { initLanguage } from './i18n';
 import { version as PLUGIN_VERSION } from '../package.json';
 import { findPreset, presetPatchTier, resolveLook } from './presets';
-import { SettingsPanel } from './SettingsPanel';
+import { SettingsPanel, openStudio } from './SettingsPanel';
 import { type AchSettings, getSettings, importCustomPresets, initSettings, saveSettings } from './settings';
 import { cachedSounds, preloadConfigured } from './sound';
 import { installTakeover, takeoverState, testToast, uninstallTakeover } from './takeover';
@@ -27,6 +27,7 @@ initGameData();
 (window as any).__kitsuneTrophyToasts = {
 	version: PLUGIN_VERSION,
 	test: (rare: boolean, appid?: number) => testToast(!!rare, appid),
+	openStudio: () => openStudio(),
 	settings: () => getSettings(),
 	save: (patch: Partial<AchSettings>) => saveSettings(patch),
 	applyPreset: (id: string) => {

@@ -34,6 +34,10 @@ export interface AchSettings {
 	durationRareMs: number;
 	/** Card width in logical px (height adapts to content). */
 	width: number;
+	/** Overall size of the card, percent (scales text, icon and effects alike). */
+	scale: number;
+	/** Keep the card the same share of the screen at any resolution and display scaling. */
+	autoScale: boolean;
 	/** Where on screen the toast appears. */
 	position: string;
 	/** Card layout/arrangement. */
@@ -81,8 +85,10 @@ export const DEFAULT_SETTINGS: AchSettings = {
 	rareThreshold: 10,
 	durationCommonMs: 8000,
 	durationRareMs: 10000,
-	width: 440,
-	position: 'bottom-right',
+	width: 480,
+	scale: 100,
+	autoScale: true,
+	position: 'top-center',
 	layout: 'standard',
 	themeCommon: 'kitsune-glass',
 	themeRare: 'kitsune-gold',

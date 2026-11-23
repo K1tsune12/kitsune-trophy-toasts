@@ -1,13 +1,15 @@
-// The settings page (Millennium -> Plugins -> Kitsune Trophy Toasts): a pinned live
-// preview on top, then one section at a time (Look, Sounds, Presets, General,
-// Per game, Advanced). Everything saves as you change it.
+// Settings. The page under Millennium -> Plugins is a small launcher; the editor
+// itself is the Studio, a large window of its own: the live preview on the left,
+// tabs on the right (Look, Sounds, Presets, Per game, General, Advanced). The same
+// editor can also be opened inline on the page. Everything saves as you change it.
 
 import {
 	DialogButton,
 	DialogControlsSection,
-	Dropdown,
 	DropdownItem,
 	Field,
+	ModalRoot,
+	showModal,
 	type SingleDropdownOption,
 	SliderField,
 	TextField,
@@ -31,7 +33,7 @@ import {
 	ACCENTS, AMBIENTS, ANIMATIONS, type EffectGroup, FONTS, LAYOUTS, POSITIONS, THEMES,
 	effectsInGroup, getTheme, groupChoice, resolveAccent, setGroupChoice,
 } from './themes';
-import { type ToastData, renderPreviewHtml } from './toast';
+import { type ToastData, keepOutlineFitted, renderPreviewHtml } from './toast';
 import { UpdateCheckField } from './UpdateCheck';
 
 declare global {
@@ -49,7 +51,7 @@ const { useState, useEffect, useMemo } = (window as any).SP_REACT as {
 	useMemo: <T>(fn: () => T, deps: unknown[]) => T;
 };
 
-const SECTIONS = ['look', 'sounds', 'presets', 'general', 'games', 'advanced'] as const;
+const SECTIONS = ['look', 'sounds', 'presets', 'games', 'general', 'advanced'] as const;
 type Section = (typeof SECTIONS)[number];
 
 const hint = { fontSize: '12px', opacity: 0.6, padding: '2px 0 6px' } as const;
@@ -99,7 +101,26 @@ function presetSoundTag(p: Preset): string {
 
 const opt = (data: string, label: string) => ({ data, label });
 
-export const SettingsPanel = () => {
+interface LibraryGame { appid: number; name: string; installed: boolean; played: number }
+
+/** The user's games, most recently played first (for the per-game preset picker). */
+function libraryGames(): LibraryGame[] {
+	try {
+		const all: any[] = (window as any).appStore?.allApps ?? [];
+		return all
+			.filter((a) => a && a.app_type === 1 && a.display_name)
+			.map((a) => ({
+				appid: Number(a.appid), name: String(a.display_name),
+				installed: !!a.installed || (a.per_client_data ?? []).some((c: any) => c?.installed),
+				played: Number(a.rt_last_time_played) || 0,
+			}))
+			.sort((a, b) => b.played - a.played);
+	} catch {
+		return [];
+	}
+}
+
+const Editor = ({ wide }: { wide: boolean }) => {
 	const lang = useLanguage();
 	const [s, setS] = useState<AchSettings>(() => getSettings());
 	const [section, setSection] = useState<Section>('look');
@@ -110,6 +131,9 @@ export const SettingsPanel = () => {
 	const [ioMsg, setIoMsg] = useState('');
 	const [testMsg, setTestMsg] = useState('');
 	const [game, setGame] = useState<{ appid: number; name: string } | null>(null);
+	const [picked, setPicked] = useState<{ appid: number; name: string } | null>(null);
+	const [query, setQuery] = useState('');
+	const library = useMemo(() => libraryGames(), []);
 	const [langSetting, setLang] = useState<LangSetting>(getLangSetting);
 	const [steamLang, setSteamLang] = useState<Lang>(lang);
 
@@ -146,6 +170,7 @@ export const SettingsPanel = () => {
 	const fitPreview = (e: any) => {
 		const el = e?.currentTarget as HTMLIFrameElement | undefined;
 		if (!el) return;
+		keepOutlineFitted(el.contentDocument);
 		const measure = () => {
 			try {
 				const card = el.contentDocument?.getElementById('card');
@@ -177,7 +202,7 @@ export const SettingsPanel = () => {
 				title="preview"
 				srcDoc={html}
 				onLoad={fitPreview}
-				style={{ display: 'block', width: '100%', maxWidth: Math.max(360, s.width + 60), height: frameH, margin: '0 auto', border: 0, borderRadius: 6, background: '#0c0d10' }}
+				style={{ display: 'block', width: '100%', maxWidth: wide ? undefined : Math.max(360, s.width + 60), height: frameH, margin: '0 auto', border: 0, borderRadius: 8, background: '#0c0d10' }}
 			/>
 			<div style={{ ...row, paddingTop: 8, alignItems: 'center' }}>
 				<span style={{ fontSize: 12, opacity: 0.7, paddingRight: 4 }}>{t('preview.editing')}:</span>
@@ -412,6 +437,15 @@ export const SettingsPanel = () => {
 				label={t('behavior.width')} disabled={off} value={s.width} min={300} max={720} step={20} showValue={true} valueSuffix=" px"
 				onChange={(v: number) => update({ width: v })}
 			/>
+			<SliderField
+				label={t('behavior.size')} description={t('behavior.sizeDesc')} disabled={off}
+				value={s.scale} min={60} max={180} step={5} showValue={true} valueSuffix=" %"
+				onChange={(v: number) => update({ scale: v })}
+			/>
+			<ToggleField
+				label={t('behavior.autoScale')} description={t('behavior.autoScaleDesc')} disabled={off}
+				checked={s.autoScale} onChange={(v: boolean) => update({ autoScale: v })}
+			/>
 			<div style={heading}>{t('transp.title')}</div>
 			<SliderField
 				label={t('transp.bg')} description={t('transp.bgDesc')} disabled={off}
@@ -444,6 +478,15 @@ export const SettingsPanel = () => {
 	];
 	const presetNameById = (id?: string) => (id ? (allPresets().find((x) => x.id === id)?.name ?? id) : '—');
 	const overrides = Object.entries(s.gamePresets || {});
+	// The game being edited: the one picked from the library, else the running one.
+	const target = picked ?? game;
+	const gameChoices = useMemo(() => {
+		const q = query.trim().toLowerCase();
+		const pool = q ? library.filter((g) => g.name.toLowerCase().includes(q)) : library.filter((g) => g.installed);
+		const list = pool.slice(0, 9);
+		if (game && !q && !list.some((g) => g.appid === game.appid)) list.unshift({ ...game, installed: true, played: 0 });
+		return list.slice(0, 9);
+	}, [query, library, game?.appid]);
 	const gamesSection = (
 		<DialogControlsSection>
 			<div style={hint}>{t('studio.perGameDesc')}</div>
@@ -459,18 +502,32 @@ export const SettingsPanel = () => {
 				rgOptions={tierOptions(true, t('studio.useCustom'))}
 				onChange={(o: SingleDropdownOption) => setS(setDefaultPreset('rare', o.data as string))}
 			/>
-			<div style={heading}>{t('studio.thisGame')}</div>
-			{game ? (
+			<div style={heading}>{t('studio.pickGame')}</div>
+			<div style={hint}>{t('studio.pickGameDesc')}</div>
+			<TextField label={t('studio.searchGame')} value={query} onChange={(e: any) => setQuery(e?.target?.value ?? '')} />
+			<div style={row}>
+				{gameChoices.map((g) => (
+					<DialogButton
+						key={g.appid}
+						style={{ flex: '1 1 30%', minWidth: 170, height: 36, padding: '0 10px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', opacity: target?.appid === g.appid ? 1 : 0.6, boxShadow: target?.appid === g.appid ? 'inset 0 -2px 0 #fff' : 'none' }}
+						onClick={() => setPicked({ appid: g.appid, name: g.name })}
+					>
+						{game?.appid === g.appid ? `▶ ${g.name}` : g.name}
+					</DialogButton>
+				))}
+			</div>
+			{target ? (
 				<>
+					<div style={heading}>{target.name}{game?.appid === target.appid ? ` · ${t('studio.runningNow')}` : ''}</div>
 					<DropdownItem
-						label={`${t('studio.tierCommon')} — ${game.name}`} selectedOption={s.gamePresets?.[String(game.appid)]?.common ?? ''}
+						label={t('studio.tierCommon')} selectedOption={s.gamePresets?.[String(target.appid)]?.common ?? ''}
 						rgOptions={tierOptions(false, t('studio.useDefault'))}
-						onChange={(o: SingleDropdownOption) => setS(setGamePreset(game.appid, 'common', o.data as string))}
+						onChange={(o: SingleDropdownOption) => setS(setGamePreset(target.appid, 'common', o.data as string))}
 					/>
 					<DropdownItem
-						label={`${t('studio.tierRare')} — ${game.name}`} selectedOption={s.gamePresets?.[String(game.appid)]?.rare ?? ''}
+						label={t('studio.tierRare')} selectedOption={s.gamePresets?.[String(target.appid)]?.rare ?? ''}
 						rgOptions={tierOptions(true, t('studio.useDefault'))}
-						onChange={(o: SingleDropdownOption) => setS(setGamePreset(game.appid, 'rare', o.data as string))}
+						onChange={(o: SingleDropdownOption) => setS(setGamePreset(target.appid, 'rare', o.data as string))}
 					/>
 				</>
 			) : <div style={hint}>{t('studio.noGame')}</div>}
@@ -510,17 +567,103 @@ export const SettingsPanel = () => {
 		section === 'advanced' ? advancedSection :
 		lookSection;
 
+	const tabs = (
+		<div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 0 10px' }}>
+			{SECTIONS.map((id) => (
+				<DialogButton
+					key={id}
+					style={{ flex: '1 1 0', minWidth: wide ? 0 : 84, height: 38, padding: '0 6px', opacity: section === id ? 1 : 0.55, boxShadow: section === id ? 'inset 0 -2px 0 #fff' : 'none' }}
+					onClick={() => setSection(id)}
+				>
+					{t(`section.${id}` as any)}
+				</DialogButton>
+			))}
+		</div>
+	);
+	const sectionNote = section === 'look' || section === 'sounds'
+		? <div style={hint}>{t('preview.editing')}: <b>{tierName}</b></div>
+		: null;
+
+	if (wide) {
+		return (
+			<div style={{ display: 'flex', gap: 28, height: 'calc(100vh - 120px)', minHeight: 420, padding: '4px 2px' }}>
+				<div style={{ flex: '0 0 44%', minWidth: 0, overflowY: 'auto', paddingRight: 4 }}>
+					{preview}
+				</div>
+				<div style={{ flex: '1 1 0', minWidth: 0, overflowY: 'auto', paddingRight: 12 }}>
+					{tabs}
+					{sectionNote}
+					{content}
+				</div>
+			</div>
+		);
+	}
 	return (
 		<>
 			{preview}
-			<div style={{ padding: '0 0 8px 0' }}>
-				<Dropdown
-					rgOptions={SECTIONS.map((id) => opt(id, id === 'look' || id === 'sounds' ? `${t(`section.${id}` as any)} — ${tierName}` : t(`section.${id}` as any)))}
-					selectedOption={section}
-					onChange={(o: SingleDropdownOption) => setSection(o.data as Section)}
-				/>
-			</div>
+			{tabs}
+			{sectionNote}
 			{content}
+		</>
+	);
+};
+
+let studio: { Close: () => void } | null = null;
+
+/** Open the Studio: the editor in a large window of its own. False if it could not open. */
+export function openStudio(): boolean {
+	try {
+		studio?.Close();
+		const close = () => { try { studio?.Close(); } catch { /* ignore */ } studio = null; };
+		studio = showModal(
+			<ModalRoot bAllowFullSize={true} closeModal={close} onCancel={close} onEscKeypress={close}>
+				<div style={{ fontSize: 20, fontWeight: 700, padding: '0 2px 10px' }}>Kitsune Trophy Toasts</div>
+				<Editor wide={true} />
+			</ModalRoot>,
+			window,
+			{ strTitle: 'Kitsune Trophy Toasts', popupWidth: 1320, popupHeight: 860, bForcePopOut: true, fnOnClose: () => { studio = null; } },
+		);
+		return true;
+	} catch (e) {
+		backend.log(`studio window failed: ${e}`);
+		studio = null;
+		return false;
+	}
+}
+
+/** The page under Millennium -> Plugins: on/off, tests, and the way into the Studio. */
+export const SettingsPanel = () => {
+	useLanguage();
+	const [s, setS] = useState<AchSettings>(() => getSettings());
+	const [inline, setInline] = useState(false);
+	const [msg, setMsg] = useState('');
+	useEffect(() => subscribe((next) => setS(next)), []);
+	const fire = async (rare: boolean) => {
+		setMsg('');
+		if (!(await testToast(rare, currentGame()?.appid))) setMsg(t('preview.testFailed'));
+	};
+	return (
+		<>
+			<DialogControlsSection>
+				<ToggleField label={t('app.enable')} description={t('app.enableDesc')} checked={s.enabled} onChange={(v: boolean) => setS(saveSettings({ enabled: v }))} />
+				<div style={hint}>{t('studio.openDesc')}</div>
+				<div style={row}>
+					<DialogButton style={{ flex: '1 1 100%', height: 46, fontWeight: 700 }} onClick={() => { if (!openStudio()) setInline(true); }}>
+						{t('studio.open')}
+					</DialogButton>
+				</div>
+				<div style={row}>
+					<DialogButton style={{ flex: '1 1 0', minWidth: 0, height: 36 }} disabled={!s.enabled} onClick={() => { void fire(false); }}>{t('preview.common')}</DialogButton>
+					<DialogButton style={{ flex: '1 1 0', minWidth: 0, height: 36 }} disabled={!s.enabled} onClick={() => { void fire(true); }}>{t('preview.rare')}</DialogButton>
+				</div>
+				<div style={hint}>{msg || t('preview.testNote')}</div>
+				<div style={row}>
+					<DialogButton style={{ flex: '1 1 100%', height: 34, opacity: 0.8 }} onClick={() => setInline(!inline)}>
+						{inline ? t('studio.inlineHide') : t('studio.inline')}
+					</DialogButton>
+				</div>
+			</DialogControlsSection>
+			{inline ? <Editor wide={false} /> : null}
 		</>
 	);
 };
