@@ -107,6 +107,17 @@ function presetSoundTag(p: Preset): string {
 	return parts.length ? ` · ♪ ${parts.join(' / ')}` : '';
 }
 
+/** A readable message for a presets import/export failure (the backend reports a
+ *  short English reason; never show that raw). */
+function ioErrorText(err?: string): string {
+	const e = String(err || '').toLowerCase();
+	if (e.includes('json')) return t('presets.errNotJson');
+	if (e.includes('too large')) return t('presets.errTooBig');
+	if (e.includes('invalid file') || e.includes('invalid payload')) return t('presets.errInvalid');
+	if (e.includes('open') || e.includes('no such file') || e.includes('permission')) return t('presets.errOpen');
+	return t('presets.errInvalid');
+}
+
 const opt = (data: string, label: string) => ({ data, label });
 
 interface LibraryGame { appid: number; name: string; installed: boolean; played: number }
@@ -373,23 +384,32 @@ const Editor = ({ wide }: { wide: boolean }) => {
 	const doExport = async () => {
 		try {
 			const res = await backend.exportPresets(JSON.stringify({ app: 'kitsune-trophy-toasts', version: 1, presets: s.customPresets }, null, 1));
-			setIoMsg(res.ok ? t('presets.exported', { file: res.path || '' }) : t('presets.ioError', { e: res.error || '' }));
-		} catch (e) { setIoMsg(t('presets.ioError', { e: String(e) })); }
+			setIoMsg(res.ok ? t('presets.exported', { file: res.path || '' }) : t('presets.errWrite'));
+		} catch { setIoMsg(t('presets.errWrite')); }
 	};
 	const doImport = async () => {
+		let path: unknown;
 		try {
-			const path = await (window as any).SteamClient?.System?.OpenFileDialog?.({
+			path = await (window as any).SteamClient?.System?.OpenFileDialog?.({
 				strTitle: t('presets.importTitle'),
 				rgFilters: [{ strFileTypeName: 'JSON', rFilePatterns: ['*.json'] }],
 			});
-			if (!path || typeof path !== 'string') return;
+		} catch {
+			return;                                  // the dialog was cancelled: nothing to say
+		}
+		if (!path || typeof path !== 'string') return;
+		try {
 			const res = await backend.importPresets({ path });
-			if (!res.ok || !res.data) { setIoMsg(t('presets.ioError', { e: res.error || '' })); return; }
+			if (!res.ok || !res.data) { setIoMsg(ioErrorText(res.error)); return; }
 			const parsed = JSON.parse(res.data);
-			const n = importCustomPresets(Array.isArray(parsed) ? parsed : parsed?.presets);
+			const list = Array.isArray(parsed) ? parsed : parsed?.presets;
+			if (!Array.isArray(list)) { setIoMsg(t('presets.errInvalid')); return; }
+			const n = importCustomPresets(list);
 			setS(getSettings());
-			setIoMsg(t('presets.imported', { n }));
-		} catch (e) { setIoMsg(t('presets.ioError', { e: String(e) })); }
+			setIoMsg(n > 0 ? t('presets.imported', { n }) : t('presets.importedNone'));
+		} catch {
+			setIoMsg(t('presets.errInvalid'));
+		}
 	};
 	const presetsSection = (
 		<DialogControlsSection>
