@@ -191,10 +191,13 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
     ? `<span class="badge">${esc(opts.badge)}</span>` : '';
   const rarityHtml = data.rarityText ? `<div class="rar">${esc(data.rarityText)}</div>` : '';
   const descHtml = opts.showDescription && data.description ? `<div class="desc">${esc(data.description)}</div>` : '';
+  // With a description the card is taller: the icon grows with the text block (same
+  // share of the card as without it) instead of sitting small in the top corner.
+  const grow = !!descHtml && lay.dir === 'row';
 
   // Icon wrapper; stamp + shockwave are entrance one-shots on it.
   const iconFxCss =
-    `.icwrap{position:relative;flex:0 0 auto;display:inline-flex;${lay.dir === 'row' ? 'align-self:flex-start;margin-top:2px;' : ''}${has('stamp') ? 'animation:icstamp .55s cubic-bezier(.2,1.5,.45,1) .08s both;' : ''}}` +
+    `.icwrap{position:relative;flex:0 0 auto;display:inline-flex;${lay.dir === 'row' ? 'align-self:center;' : ''}${has('stamp') ? 'animation:icstamp .55s cubic-bezier(.2,1.5,.45,1) .08s both;' : ''}}` +
     (has('stamp') ? '@keyframes icstamp{0%{opacity:0;transform:scale(.4);}60%{transform:scale(1.12);}100%{opacity:1;transform:scale(1);}}' : '') +
     (has('shockwave') ? `.icwrap::after{content:"";position:absolute;inset:0;border-radius:${r8}px;border:2px solid ${accA};opacity:0;pointer-events:none;animation:shock .8s ease-out .2s both;}@keyframes shock{0%{opacity:.7;transform:scale(1);}100%{opacity:0;transform:scale(1.8);}}` : '');
 
@@ -323,6 +326,7 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   ${borderKf}${rareGlowKf}
   .ic{display:block;width:${lay.iconSize}px;height:${lay.iconSize}px;border-radius:${Math.min(theme.radius, 8)}px;object-fit:cover;box-shadow:${theme.iconFrame};}
   .ic.ph{display:flex;align-items:center;justify-content:center;font-size:${Math.round(lay.iconSize * 0.58)}px;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,0.14),rgba(255,255,255,0.03));}
+  ${grow ? `.ic{width:var(--ics,${lay.iconSize}px)!important;height:var(--ics,${lay.iconSize}px)!important;}.ic.ph{font-size:calc(var(--ics,${lay.iconSize}px) * .58)!important;}` : ''}
   .txt{display:flex;flex-direction:column;gap:2px;min-width:0;text-align:${lay.textAlign};${lay.dir === 'column' ? 'align-items:center;' : ''}}
   .eb{font-size:${lay.eyebrowPx}px;font-weight:700;letter-spacing:2px;text-transform:uppercase;${eyebrowStyle}}
   .badge{display:inline-block;margin-left:8px;padding:1px 7px;font-size:10px;font-weight:800;letter-spacing:1px;border-radius:2px;color:#15100a;background:linear-gradient(90deg,${accA},${accB});vertical-align:middle;}
@@ -350,13 +354,19 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
       </div>
     </div>
     ${glowlineEl}
-  </div></div>`;
+  </div></div>${grow ? iconFitScript(lay.iconSize, Math.round(lay.iconSize * 1.9)) : ''}`;
   return { fontImp, style, body };
 }
 
 const DOC_RESET = 'html,body{margin:0;padding:0;width:100%;min-height:100%;overflow:hidden;}';
 
 /** Full HTML document for the real toast (transparent page). */
+/** With a description the card is taller: keep the icon square and as tall as the
+ *  text block (clamped), so it fills the same share of the card as without one. */
+function iconFitScript(min: number, max: number): string {
+  return `<script>(function(){var t=document.querySelector('.txt');if(!t)return;var last=0;function fit(){var h=Math.round(Math.max(${min},Math.min(${max},t.offsetHeight)));if(Math.abs(h-last)<2)return;last=h;document.documentElement.style.setProperty('--ics',h+'px');}fit();try{new ResizeObserver(fit).observe(t);}catch(e){}if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fit);})();</script>`;
+}
+
 export function renderToastHtml(data: ToastData, opts: ToastOptions): string {
   const { fontImp, style, body } = buildParts(data, opts);
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${fontImp}${DOC_RESET}html,body{background:transparent!important;}${style}</style></head><body>${body}</body></html>`;
