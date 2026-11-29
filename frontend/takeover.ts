@@ -20,7 +20,7 @@
 import { backend } from './backend';
 import { ensureFont } from './fonts';
 import { ensurePct, iconDataUri, knownPct } from './gamedata';
-import { t } from './i18n';
+import { rarityLine, t } from './i18n';
 import { buildOpts, resolveLook } from './presets';
 import { SoundSlot, getSettings } from './settings';
 import { playSlot, preloadSound } from './sound';
@@ -106,10 +106,6 @@ let restore: Array<() => void> = [];
 
 const dlog = (msg: string) => { if (getSettings().debug) backend.log(msg); };
 
-function fmtPct(pct: number): string {
-	return pct < 0.1 ? '<0.1' : pct.toFixed(1);
-}
-
 /** Read the achievement payload of a notification (a protobuf message). */
 function decode(n: any): Unlock | null {
 	try {
@@ -152,7 +148,7 @@ function decide(p: Prepared, n: any, pct: number | undefined, test: boolean): bo
 		name,
 		icon: test ? undefined : (p.iconUri || a.image || undefined),
 		pct,
-		rarityText: typeof pct === 'number' ? t('toast.rarity', { pct: fmtPct(pct) }) : undefined,
+		rarityText: typeof pct === 'number' ? rarityLine(pct, rare) : undefined,
 		description: description || undefined,
 	};
 	p.visibleMs = Math.max(2500, p.opts.durationMs);

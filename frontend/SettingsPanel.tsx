@@ -20,7 +20,7 @@ import { backend } from './backend';
 import { ensureFont } from './fonts';
 import { appName, currentGame } from './gamedata';
 import {
-	LANGUAGE_NAMES, type Lang, type LangSetting, getLangSetting, setLangSetting, steamLanguageNow, t, useLanguage,
+	LANGUAGE_NAMES, type Lang, type LangSetting, getLangSetting, rarityLine, setLangSetting, steamLanguageNow, t, useLanguage,
 } from './i18n';
 import { type Preset, allPresets, buildOpts, presetPatchTier, presetsForTier, tierLook } from './presets';
 import {
@@ -71,7 +71,7 @@ function previewData(rare: boolean): ToastData {
 	return {
 		name: rare ? t('toast.sampleRare') : t('toast.sampleCommon'),
 		pct,
-		rarityText: t('toast.rarity', { pct: pct.toFixed(1) }),
+		rarityText: rarityLine(pct, rare),
 		description: rare ? t('toast.sampleDescRare') : t('toast.sampleDescCommon'),
 	};
 }

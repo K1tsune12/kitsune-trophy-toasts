@@ -196,7 +196,10 @@ const en = {
   'toast.unlocked': 'ACHIEVEMENT UNLOCKED',
   'toast.rareUnlocked': 'RARE ACHIEVEMENT UNLOCKED',
   'toast.rareBadge': 'RARE',
-  'toast.rarity': 'Only {pct}% of players have this',
+  'toast.rarityCommon': 'Unlocked by {pct}% of players',
+  'toast.rarityRare': "You're among the {pct}% who never gave up",
+  'toast.rarityRareOne': "You're among the {pct}% who never gave up",
+  'toast.rarityRareTiny': "You're among the fewer than {pct}% who never gave up",
   'toast.sampleCommon': 'First Steps',
   'toast.sampleRare': "Kitsune's Blessing",
   'toast.sampleDescCommon': 'Complete the tutorial.',
@@ -392,7 +395,10 @@ const ptBR: Record<Key, string> = {
   'toast.unlocked': 'CONQUISTA DESBLOQUEADA',
   'toast.rareUnlocked': 'CONQUISTA RARA DESBLOQUEADA',
   'toast.rareBadge': 'RARA',
-  'toast.rarity': 'Apenas {pct}% dos jogadores têm esta',
+  'toast.rarityCommon': 'Desbloqueada por {pct}% dos jogadores',
+  'toast.rarityRare': 'Você está entre os {pct}% que não desistiram',
+  'toast.rarityRareOne': 'Você está entre o {pct}% que não desistiu',
+  'toast.rarityRareTiny': 'Você está entre os menos de {pct}% que não desistiram',
   'toast.sampleCommon': 'Primeiros Passos',
   'toast.sampleRare': 'Bênção da Kitsune',
   'toast.sampleDescCommon': 'Conclua o tutorial.',
@@ -408,6 +414,18 @@ export function t(key: Key, vars?: Record<string, string | number>): string {
   let text = TABLES[current][key] ?? en[key];
   if (vars) for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(String(v));
   return text;
+}
+
+/** The rarity line under the name: the tier's own phrase, the decimal separator of
+ *  the language, and Portuguese agreement (singular below 2%: "o 1,5% que não
+ *  desistiu"; "menos de 0,1%" for the very rarest). */
+export function rarityLine(pct: number, rare: boolean): string {
+  const tiny = pct < 0.1;
+  let num = (tiny ? 0.1 : pct).toFixed(1);
+  if (current === 'pt-BR') num = num.replace('.', ',');
+  if (!rare) return t('toast.rarityCommon', { pct: num });
+  if (tiny) return t('toast.rarityRareTiny', { pct: num });
+  return t(pct < 2 ? 'toast.rarityRareOne' : 'toast.rarityRare', { pct: num });
 }
 
 /** Non-reactive lookup for code outside React (e.g. the toast HTML builder). */
