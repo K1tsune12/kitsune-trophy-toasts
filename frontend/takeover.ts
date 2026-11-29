@@ -76,10 +76,31 @@ interface Prepared {
 	giveBackWindow?: () => void;   // undo our resize/move (Steam's own toast shows again)
 	soundFallback?: () => void;    // replay Steam's own sound path if ours fails
 	soundFellBack?: boolean;
+	burst?: boolean;             // arrived while another toast was up: lasts queueSeconds
+	queued?: boolean;            // waiting for its turn (on-screen limit / one at a time)
+	extraMs?: number;            // added to Steam's display time while it waits
+	pin?: { x: number; y: number };   // its spot, fixed once the card is showing
+	left?: boolean;              // our card has played its exit (Steam may end the toast)
 }
 
 const prepared = new Map<string, Prepared>();
 const slots: (Prepared | null)[] = [];
+// Height (window px) of the card that last held each freed slot, so the cards still
+// on screen keep their spots instead of being re-laid out with an estimate.
+const slotH: number[] = [];
+// Toasts showing now, and the ones waiting for their turn (on-screen limit).
+const showing = new Set<Prepared>();
+const waiting: Prepared[] = [];
+let groupSize = 0;   // toasts started since the screen was last empty
+const queueMode = () => getSettings().stackDir === 'queue';
+/** How many toasts may be on screen at once (0 = no limit). */
+function screenLimit(): number {
+	if (queueMode()) return 1;
+	const n = Math.floor(Number(getSettings().maxOnScreen ?? 3));
+	return n > 0 ? n : 0;
+}
+/** Seconds per toast inside a burst (0 = full duration). */
+const burstSecs = () => Math.max(0, Number(getSettings().queueSeconds) || 0);
 let forced: { rare: boolean; until: number; resolve?: (ok: boolean) => void } | null = null;
 let restore: Array<() => void> = [];
 
@@ -136,7 +157,7 @@ function decide(p: Prepared, n: any, pct: number | undefined, test: boolean): bo
 	};
 	p.visibleMs = Math.max(2500, p.opts.durationMs);
 	// Steam adds its own fade-in + fade-out states around the display time.
-	n.nToastDurationMS = Math.max(500, p.visibleMs - 2 * STEAM_FADE_MS);
+	n.nToastDurationMS = Math.max(500, p.visibleMs - 2 * STEAM_FADE_MS) + (p.extraMs || 0);
 	return true;
 }
 
@@ -155,13 +176,28 @@ function onPopped(n: any): void {
 		visibleMs: 0, createdAt: Date.now(), assets: Promise.resolve(), slot: -1, k: 1, cardH: EST_CARD_H,
 		ready: false, showAsked: false, started: false, startedAt: 0, exitAt: 0, failed: false,
 	};
+	const now = Date.now();
+	const others = [...prepared.values()].filter((q) => !q.failed && (!q.started || !q.exitAt || q.exitAt + EXIT_MS > now));
+	p.burst = others.length > 0;
+	const limit = screenLimit();
+	if (limit > 0 && others.length >= limit) {
+		// It will wait for the groups ahead of it: Steam keeps its window open (hidden)
+		// that much longer. A generous guess; the card leaves on our own timer anyway.
+		const secs = burstSecs();
+		const each = (secs > 0 ? Math.min(Math.max(2500, s.durationRareMs, s.durationCommonMs), secs * 1000)
+			: Math.max(2500, s.durationRareMs, s.durationCommonMs)) + EXIT_MS + 250;
+		let current = 0;
+		for (const q of showing) current = Math.max(current, q.exitAt ? q.exitAt + EXIT_MS - now : each);
+		const groupsAhead = Math.floor((others.length - showing.size) / limit);
+		p.extraMs = Math.max(0, current) + groupsAhead * each + 1500;
+	}
 	const known = knownPct(a.appid, a.id) ?? (a.pct > 0 ? a.pct : undefined);
 	// Rarity unknown yet (first unlock since the game started, or the client had no
 	// cached stats): take the toast over now, look the rarity up while Steam builds
 	// the popup, and hand it back if it turns out to be a common one we don't show.
 	const pending = known === undefined && !test && !!a.appid;
 	if (!decide(p, n, known, !!test) && !pending) return;
-	if (pending && !s.showForCommon) n.nToastDurationMS = steamMs;
+	if (pending && !s.showForCommon) n.nToastDurationMS = steamMs + (p.extraMs || 0);
 
 	const warm = () => Promise.all([
 		ensureFont(p.opts.font),
@@ -172,7 +208,7 @@ function onPopped(n: any): void {
 		if (pending) {
 			await Promise.race([ensurePct(a.appid), new Promise((r) => setTimeout(r, 800))]);
 			if (!decide(p, n, knownPct(a.appid, a.id), false)) {
-				n.nToastDurationMS = steamMs;
+				n.nToastDurationMS = steamMs + (p.extraMs || 0);
 				if (p.win) handBack(p, 'common unlock, not shown');
 				else prepared.delete(p.key);
 				p.failed = true;
@@ -181,6 +217,7 @@ function onPopped(n: any): void {
 		}
 		await warm();
 	})().catch(() => {});
+	linkSteamEnd(p, n);
 	shortenOnScreen();
 	prepared.set(p.key, p);
 	if (test) forced = { ...test, until: 0 };
@@ -214,8 +251,9 @@ function claimSlot(p: Prepared): number {
 
 function releaseSlot(p: Prepared): void {
 	const i = slots.indexOf(p);
-	if (i >= 0) slots[i] = null;
+	if (i >= 0) { slots[i] = null; slotH[i] = p.cardH * (p.k || 1); }
 	while (slots.length && !slots[slots.length - 1]) slots.pop();
+	slotH.length = slots.length;
 }
 
 /** On-screen scale of the card in a toast window, in that window's CSS pixels.
@@ -259,24 +297,47 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 	const height = Math.round((p.cardH + 2 * PAD) * k);
 	const pos = p.opts.position || 'top-center';
 	const s = getSettings();
-	const bottom = pos.startsWith('bottom');
+	// The offsets only apply to the Custom position, which starts from the center of
+	// the screen; the fixed positions ignore them.
+	const custom = pos === 'custom';
+	const offX = custom ? Number(s.offsetX) || 0 : 0;
+	const offY = custom ? Number(s.offsetY) || 0 : 0;
+	const bottom = custom ? offY > 0 : pos.startsWith('bottom');
 	const dir = s.stackDir === 'up' || s.stackDir === 'down' ? s.stackDir : bottom ? 'up' : 'down';
-	const hOf = (i: number) => (slots[i]?.cardH ?? EST_CARD_H) * (slots[i]?.k ?? k);
+	const hOf = (i: number) => {
+		const q = queueMode() || i === p.slot ? p : slots[i];
+		return q ? q.cardH * (q.k || k) : slotH[i] || EST_CARD_H * k;
+	};
 	const gap = STACK_GAP * k;
 	// The first slot's card sits at the position plus the user's nudge (1920x1080 px,
 	// scaled like the card); each next slot goes below or above the previous one.
-	let top = (bottom ? area.t + area.h - MARGIN * k - hOf(0) : area.t + MARGIN * k)
-		+ (Number(s.offsetY) || 0) * k;
+	let top = custom ? area.t + (area.h - hOf(0)) / 2 + offY * k
+		: bottom ? area.t + area.h - MARGIN * k - hOf(0) : area.t + MARGIN * k;
 	top = Math.max(area.t, Math.min(area.t + area.h - hOf(0), top));
-	for (let i = 1; i <= p.slot; i++) top = dir === 'up' ? top - gap - hOf(i) : top + hOf(i - 1) + gap;
+	// The cards on screen form one band (minTop..maxBot). Each next one goes on the
+	// chosen side of it; when that side has no room left it goes on the other side,
+	// so cards never sit on top of each other (only a full screen can force that).
+	const lo = area.t, hi = area.t + area.h;
+	const fits = (y: number, h: number) => y >= lo - 0.5 && y + h <= hi + 0.5;
+	let minTop = top, maxBot = top + hOf(0);
+	for (let i = 1; i <= (queueMode() ? 0 : p.slot); i++) {
+		const h = hOf(i);
+		const above = minTop - gap - h, below = maxBot + gap;
+		const [first, other] = dir === 'up' ? [above, below] : [below, above];
+		top = fits(first, h) ? first : fits(other, h) ? other : first;
+		minTop = Math.min(minTop, top);
+		maxBot = Math.max(maxBot, top + h);
+	}
 	top = Math.max(area.t, Math.min(area.t + area.h - p.cardH * k, top));   // never off screen
 	let left = pos.endsWith('left') ? area.l + MARGIN * k
 		: pos.endsWith('right') ? area.l + area.w - (MARGIN + cardW) * k
 		: area.l + (area.w - cardW * k) / 2;
-	left = Math.max(area.l, Math.min(area.l + area.w - cardW * k, left + (Number(s.offsetX) || 0) * k));
-	const nx = left - PAD * k;
-	const ny = top - PAD * k;
-	return { x: Math.round(nx), y: Math.round(ny), width, height, cardW };
+	left = Math.max(area.l, Math.min(area.l + area.w - cardW * k, left + offX * k));
+	let nx = Math.round(left - PAD * k);
+	let ny = Math.round(top - PAD * k);
+	// Once the card is showing it stays put while the others come and go.
+	if (p.pin) ({ x: nx, y: ny } = p.pin);
+	return { x: nx, y: ny, width, height, cardW };
 }
 
 // --- step 2: Steam created the popup for it -----------------------------------------
@@ -321,6 +382,7 @@ function handBack(p: Prepared, why: string): void {
 	if (p.exitTimer) clearTimeout(p.exitTimer);
 	releaseSlot(p);
 	prepared.delete(p.key);
+	leftScreen(p);
 	// Steam already asked for the sound and we swallowed it: give it back.
 	if (p.showAsked && !p.started) soundFailed(p);
 }
@@ -351,13 +413,40 @@ export function handlesAchievementSound(): boolean {
 
 function start(p: Prepared): void {
 	if (p.started || p.failed) return;
+	const limit = screenLimit();
+	// Over the limit, or a group is already waiting: wait (hidden) until every toast
+	// on screen is gone, then the next group shows together.
+	if (showing.size === 0) groupSize = 0;
+	if (limit > 0 && showing.size > 0 && groupSize >= limit) {
+		if (!p.queued) {
+			p.queued = true;
+			waiting.push(p);
+			try { if (p.frame) p.frame.style.visibility = 'hidden'; } catch { /* ignore */ }
+			dlog(`waiting ${p.key} (${showing.size} on screen)`);
+		}
+		return;
+	}
+	const wi = waiting.indexOf(p);
+	if (wi >= 0) waiting.splice(wi, 1);
+	p.queued = false;
+	showing.add(p);
+	groupSize++;
 	p.started = true;
+	try {
+		if (p.slot < 0) p.slot = claimSlot(p);
+		const r = targetRect(p);
+		p.pin = { x: r.x, y: r.y };
+		p.place?.();
+		if (p.frame) p.frame.style.visibility = '';
+	} catch { /* ignore */ }
 	try {
 		p.frame?.contentDocument?.documentElement.classList.remove('ktt-wait');
 	} catch { /* ignore */ }
 	playSlot(p.sound, (ok) => { if (!ok) soundFailed(p); });
 	p.startedAt = Date.now();
-	scheduleExit(p, p.startedAt + Math.max(400, p.visibleMs - EXIT_MS));
+	const secs = burstSecs();
+	const showMs = (p.burst || waiting.length) && secs > 0 ? Math.min(p.visibleMs, secs * 1000) : p.visibleMs;
+	scheduleExit(p, p.startedAt + Math.max(400, showMs - EXIT_MS));
 	if (forced?.resolve) { forced.resolve(true); forced = null; }
 	lastToast = { key: p.key, rare: p.opts.rare, name: p.data.name, started: true, failed: false, cardH: p.cardH, at: Date.now() };
 	dlog(`started ${p.key}`);
@@ -374,11 +463,45 @@ function scheduleExit(p: Prepared, at: number): void {
 			doc?.getElementById('card')?.classList.add('out');
 			doc?.querySelectorAll('.edgefx').forEach((el) => el.classList.add('out'));
 		} catch { /* ignore */ }
-		if (p.startedAt + p.visibleMs - at > 600) {
-			// Leaving early: once the exit has played, the spot is free again.
-			p.exitTimer = setTimeout(() => releaseSlot(p), EXIT_MS);
-		}
+		// Once the exit has played the spot is free again (and a waiting group may go).
+		p.exitTimer = setTimeout(() => { p.left = true; releaseSlot(p); leftScreen(p); }, EXIT_MS);
 	}, Math.max(0, at - Date.now()));
+}
+
+/** Steam keeps only a few toast windows at once, so a window left open (empty) after
+ *  a shortened card would hold the next unlock back until Steam's own timer ran out.
+ *  Steam ends a toast as soon as its notification's fnNotificationResolved() says so
+ *  (polled every frame while it shows): we answer "done" once our card has left, and
+ *  fall back to Steam's own duration otherwise (a card handed back, for one). */
+function linkSteamEnd(p: Prepared, n: any): void {
+	if (typeof n?.fnNotificationResolved === 'function') return;   // Steam's own, keep it
+	let shownAt = 0;
+	n.fnNotificationResolved = () => {
+		if (p.left) return true;
+		const now = Date.now();
+		if (!shownAt) shownAt = now;
+		if (p.queued && !p.failed) return now - shownAt > 120000;            // waiting its turn
+		if (p.started && !p.failed) return now - p.startedAt >= p.visibleMs + 1500;   // safety net
+		return now - shownAt >= (Number(n.nToastDurationMS) || 0) + 2 * STEAM_FADE_MS;
+	};
+}
+
+/** `p` is gone (exit played, window closed or handed back). When the screen is
+ *  empty, the next group of waiting toasts shows. */
+function leftScreen(p: Prepared): void {
+	showing.delete(p);
+	const wi = waiting.indexOf(p);
+	if (wi >= 0) waiting.splice(wi, 1);
+	if (showing.size > 0) return;
+	const limit = screenLimit() || Infinity;
+	const group: Prepared[] = [];
+	while (waiting.length && group.length < limit) {
+		const next = waiting.shift()!;
+		if (next.failed || !next.win || !prepared.has(next.key) || !next.ready) continue;
+		next.queued = false;
+		group.push(next);
+	}
+	for (const q of group) start(q);
 }
 
 /** A new unlock arrived: cut the toasts already on screen down to the user's
@@ -409,7 +532,7 @@ function onPopupCreated(popup: any): void {
 		}
 		p.win = win;
 		p.k = cardScale(win);
-		p.slot = claimSlot(p);
+		// The slot (its spot in the stack) is taken when the card actually shows.
 
 		// Every move Steam (or another plugin) makes lands on our spot instead.
 		const rawMove = sc.Window.MoveTo.bind(sc.Window);
@@ -540,6 +663,7 @@ function onPopupDestroyed(popup: any): void {
 	if (p.exitTimer) clearTimeout(p.exitTimer);
 	releaseSlot(p);
 	prepared.delete(p.key);
+	leftScreen(p);
 }
 
 // --- install -----------------------------------------------------------------------
@@ -597,7 +721,7 @@ export function installTakeover(attempt = 0): void {
 				if (p && p.win && !p.failed) {
 					p.showAsked = true;
 					if (p.ready) start(p);
-					else setTimeout(() => { if (!p.started && !p.failed) { if (p.ready) start(p); else handBack(p, 'card not ready in time'); } }, 1500);
+					else setTimeout(() => { if (!p.started && !p.failed && !p.queued) { if (p.ready) start(p); else handBack(p, 'card not ready in time'); } }, 1500);
 					if (p.sound?.enabled && p.sound.path) {               // ours replaces it
 						const self = this;
 						p.soundFallback = () => orig.apply(self, args);
@@ -630,6 +754,10 @@ export function uninstallTakeover(): void {
 	for (const fn of restore.splice(0)) { try { fn(); } catch { /* ignore */ } }
 	prepared.clear();
 	slots.length = 0;
+	slotH.length = 0;
+	showing.clear();
+	waiting.length = 0;
+	groupSize = 0;
 }
 
 /** Fire a real Steam achievement notification and style it as common/rare. Resolves

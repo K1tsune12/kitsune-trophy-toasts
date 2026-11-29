@@ -50,7 +50,8 @@ export interface AchSettings {
 	offsetY: number;
 	/** Where each new toast goes while others are on screen ('auto' = below at the
 	 *  top of the screen, above at the bottom). */
-	stackDir: 'auto' | 'down' | 'up';
+	stackDir: 'auto' | 'down' | 'up' | 'queue';
+	maxOnScreen: number;
 	/** Card layout/arrangement. */
 	layout: string;
 	// --- look, per tier (ids reference themes.ts) ---
@@ -105,6 +106,7 @@ export const DEFAULT_SETTINGS: AchSettings = {
 	offsetX: 0,
 	offsetY: 0,
 	stackDir: 'auto',
+	maxOnScreen: 3,
 	layout: 'standard',
 	themeCommon: 'kitsune-glass',
 	themeRare: 'kitsune-gold',
@@ -237,6 +239,19 @@ export function saveTierPreset(name: string, tier: 'common' | 'rare', look: Look
 export function saveMasterPreset(name: string, common: LookTier, rare: LookTier): AchSettings {
 	const preset: Preset = { id: newPresetId('m'), name: name.trim() || 'Preset', scope: 'both', common, rare };
 	return saveSettings({ customPresets: [...cache.customPresets, preset] });
+}
+
+/** Overwrite a saved preset in place (same id, so the games and defaults that use it
+ *  follow the change): new name, and the current look of the tier(s) it carries. */
+export function updateCustomPreset(id: string, name: string, common: LookTier, rare: LookTier): AchSettings {
+	const customPresets = cache.customPresets.map((p) => {
+		if (p.id !== id) return p;
+		const next: Preset = { ...p, name: name.trim() || p.name };
+		if (p.scope !== 'rare') next.common = common;
+		if (p.scope !== 'common') next.rare = rare;
+		return next;
+	});
+	return saveSettings({ customPresets });
 }
 
 /** Delete a saved preset and drop every reference to it. */

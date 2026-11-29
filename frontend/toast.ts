@@ -288,6 +288,23 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
     fxEls += rx.map((x, i) => `<span class="brain" style="left:${x}%;animation-delay:${(i * 0.09).toFixed(2)}s;animation-duration:${(1.4 + (i % 4) * 0.18).toFixed(2)}s;"></span>`).join('');
   }
 
+  if (has('waterdrip') && !isStatic) {
+    // Water running down from the top edge: like the blood drip, but clear and
+    // royal blue (or the fx color if one is set), with a light highlight.
+    const w = fxCol || '#4169e1';
+    const wx = [14, 33, 52, 71, 88];
+    fxCss += `.wdrip{position:absolute;top:-2px;width:4px;z-index:3;pointer-events:none;border-radius:0 0 60% 60%;background:linear-gradient(180deg,${hexToRgba(w, 0.25)},${hexToRgba(w, 0.85)});box-shadow:inset 1px 0 0 rgba(255,255,255,0.55),0 0 5px ${hexToRgba(w, 0.5)};animation:wdrip 2.4s ease-in infinite;}@keyframes wdrip{0%{height:0;top:-2px;opacity:0;}10%{opacity:.9;}50%{height:15px;}100%{height:7px;top:100%;opacity:0;}}`;
+    fxEls += wx.map((x, i) => `<span class="wdrip" style="left:${x}%;animation-delay:${(i * 0.45).toFixed(2)}s;"></span>`).join('');
+  }
+  if (has('waterrain') && !isStatic) {
+    // Water spray: fast, slightly slanted droplets with a white glint, royal blue
+    // (or the fx color). Keeps falling for the whole toast, like the blood rain.
+    const w = fxCol || '#4169e1';
+    const wr = [6, 17, 27, 38, 49, 60, 71, 82, 92, 12, 44, 77];
+    fxCss += `.wrain{position:absolute;top:-12px;width:4px;height:10px;z-index:4;pointer-events:none;opacity:0;border-radius:50% 50% 50% 50%/60% 60% 42% 42%;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,0.95) 0 18%,transparent 30%),linear-gradient(180deg,${hexToRgba(w, 0.35)},${w});box-shadow:0 0 4px ${hexToRgba(w, 0.55)};animation:wrain 1.1s linear infinite both;}@keyframes wrain{0%{top:-12px;opacity:0;transform:translateX(0) rotate(-12deg);}10%{opacity:.95;}100%{top:112%;opacity:.2;transform:translateX(-14px) rotate(-12deg);}}`;
+    fxEls += wr.map((x, i) => `<span class="wrain" style="left:${x}%;animation-delay:${(i * 0.08).toFixed(2)}s;animation-duration:${(1.0 + (i % 4) * 0.14).toFixed(2)}s;"></span>`).join('');
+  }
+
   const style = `
   .wrap{display:flex;align-items:center;justify-content:center;min-height:100%;padding:14px;box-sizing:border-box;font-family:${fontStack};}
   .cardwrap{position:relative;width:100%;}

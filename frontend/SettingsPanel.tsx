@@ -25,7 +25,7 @@ import {
 import { type Preset, allPresets, buildOpts, presetPatchTier, presetsForTier, tierLook } from './presets';
 import {
 	type AchSettings, deleteCustomPreset, getSettings, importCustomPresets, saveMasterPreset, saveSettings, saveSlot,
-	saveTierPreset, setDefaultPreset, setGamePreset, subscribe,
+	saveTierPreset, setDefaultPreset, setGamePreset, subscribe, updateCustomPreset,
 } from './settings';
 import { BUILTIN_PREFIX, BUILTIN_SOUNDS, playSlot, preloadSound } from './sound';
 import { testToast } from './takeover';
@@ -89,6 +89,13 @@ function presetScopeTag(p: Preset): string {
 	return t('presets.tagCommon');
 }
 
+/** The theme(s) a saved preset carries, so its row shows it holds the look too. */
+function presetLookTag(p: Preset): string {
+	const names = [p.common, p.rare].filter(Boolean).map((l) => getTheme(l!.theme).name);
+	const uniq = names.filter((n, i) => names.indexOf(n) === i);
+	return uniq.length ? ` · ${uniq.join(' / ')}` : '';
+}
+
 function presetSoundTag(p: Preset): string {
 	const name = (sl?: { enabled: boolean; path: string }) => {
 		if (!sl) return '';
@@ -129,6 +136,7 @@ const Editor = ({ wide }: { wide: boolean }) => {
 	const [nonce, setNonce] = useState(0);
 	const [frameH, setFrameH] = useState(150);
 	const [presetName, setPresetName] = useState('');
+	const [editingId, setEditingId] = useState('');
 	const [ioMsg, setIoMsg] = useState('');
 	const [testMsg, setTestMsg] = useState('');
 	const [game, setGame] = useState<{ appid: number; name: string } | null>(null);
@@ -353,6 +361,15 @@ const Editor = ({ wide }: { wide: boolean }) => {
 		setPresetName('');
 	};
 	const applySaved = (p: Preset) => { update({ ...presetPatchTier(p, false), ...presetPatchTier(p, true) }); bump(); };
+	const editing = editingId ? s.customPresets.find((p) => p.id === editingId) : undefined;
+	// Edit = load the preset into Personalize; Update writes the look back into it.
+	const startEdit = (p: Preset) => { applySaved(p); setEditingId(p.id); setPresetName(p.name); };
+	const cancelEdit = () => { setEditingId(''); setPresetName(''); };
+	const doUpdate = () => {
+		if (!editing) return;
+		setS(updateCustomPreset(editing.id, presetName, tierLook(s, false), tierLook(s, true)));
+		cancelEdit();
+	};
 	const doExport = async () => {
 		try {
 			const res = await backend.exportPresets(JSON.stringify({ app: 'kitsune-trophy-toasts', version: 1, presets: s.customPresets }, null, 1));
@@ -379,6 +396,15 @@ const Editor = ({ wide }: { wide: boolean }) => {
 			<div style={heading}>{t('presets.saveTitle')}</div>
 			<div style={hint}>{t('presets.saveDesc')}</div>
 			<TextField label={t('presets.name')} value={presetName} onChange={(e: any) => setPresetName(e?.target?.value ?? '')} />
+			{editing ? (
+				<>
+					<div style={hint}>{t('presets.editingHint', { name: editing.name })}</div>
+					<div style={row}>
+						<DialogButton style={{ flex: '1 1 45%', minWidth: 160, height: 36 }} onClick={doUpdate}>{t('presets.update', { name: presetName.trim() || editing.name })}</DialogButton>
+						<DialogButton style={{ flex: '1 1 45%', minWidth: 160, height: 36 }} onClick={cancelEdit}>{t('presets.cancelEdit')}</DialogButton>
+					</div>
+				</>
+			) : null}
 			<div style={row}>
 				<DialogButton style={{ flex: '1 1 30%', minWidth: 120, height: 36 }} disabled={!presetName.trim()} onClick={() => doSave('common')}>{t('presets.saveCommon')}</DialogButton>
 				<DialogButton style={{ flex: '1 1 30%', minWidth: 120, height: 36 }} disabled={!presetName.trim()} onClick={() => doSave('rare')}>{t('presets.saveRare')}</DialogButton>
@@ -392,12 +418,13 @@ const Editor = ({ wide }: { wide: boolean }) => {
 						<span style={{ width: 14, height: 14, borderRadius: 4, flex: '0 0 auto', background: presetSwatch(p) }} />
 						<div style={{ minWidth: 0 }}>
 							<div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</div>
-							<div style={{ fontSize: 11, opacity: 0.6 }}>{presetScopeTag(p)}{presetSoundTag(p)}</div>
+							<div style={{ fontSize: 11, opacity: 0.6 }}>{presetScopeTag(p)}{presetLookTag(p)}{presetSoundTag(p)}</div>
 						</div>
 					</div>
 					<div style={{ display: 'flex', gap: 6, flex: '0 0 auto' }}>
 						<DialogButton style={{ width: 96, minWidth: 96, height: 32 }} onClick={() => applySaved(p)}>{t('presets.apply')}</DialogButton>
-						<DialogButton style={{ width: 96, minWidth: 96, height: 32 }} onClick={() => setS(deleteCustomPreset(p.id))}>{t('presets.delete')}</DialogButton>
+						<DialogButton style={{ width: 96, minWidth: 96, height: 32, boxShadow: editingId === p.id ? 'inset 0 -2px 0 #fff' : 'none' }} onClick={() => startEdit(p)}>{t('presets.edit')}</DialogButton>
+						<DialogButton style={{ width: 96, minWidth: 96, height: 32 }} onClick={() => { if (editingId === p.id) cancelEdit(); setS(deleteCustomPreset(p.id)); }}>{t('presets.delete')}</DialogButton>
 					</div>
 				</div>
 			))}
@@ -429,6 +456,7 @@ const Editor = ({ wide }: { wide: boolean }) => {
 				rgOptions={POSITIONS.map((p) => opt(p.id, t(`pos.${p.id}` as any)))}
 				onChange={(o: SingleDropdownOption) => update({ position: o.data as string })}
 			/>
+			{s.position === 'custom' ? (<>
 			<SliderField
 				label={t('behavior.offsetX')} description={t('behavior.offsetDesc')} disabled={off}
 				value={s.offsetX} min={-900} max={900} step={5} showValue={true} valueSuffix=" px"
@@ -439,16 +467,17 @@ const Editor = ({ wide }: { wide: boolean }) => {
 				value={s.offsetY} min={-500} max={500} step={5} showValue={true} valueSuffix=" px"
 				onChange={(v: number) => update({ offsetY: v })}
 			/>
-			<DropdownItem
-				label={t('behavior.stackDir')} description={t('behavior.stackDirDesc')} disabled={off} selectedOption={s.stackDir}
-				rgOptions={[opt('auto', t('behavior.stackDirAuto')), opt('down', t('behavior.stackDirDown')), opt('up', t('behavior.stackDirUp'))]}
-				onChange={(o: SingleDropdownOption) => update({ stackDir: o.data === 'down' || o.data === 'up' ? o.data : 'auto' })}
-			/>
 			{(s.offsetX || s.offsetY) ? (
 				<DialogButton style={{ height: 34, margin: '2px 0 8px' }} disabled={off} onClick={() => update({ offsetX: 0, offsetY: 0 })}>
 					{t('behavior.offsetReset')}
 				</DialogButton>
 			) : null}
+			</>) : null}
+			<DropdownItem
+				label={t('behavior.stackDir')} description={t('behavior.stackDirDesc')} disabled={off} selectedOption={s.stackDir}
+				rgOptions={[opt('auto', t('behavior.stackDirAuto')), opt('down', t('behavior.stackDirDown')), opt('up', t('behavior.stackDirUp')), opt('queue', t('behavior.stackDirQueue'))]}
+				onChange={(o: SingleDropdownOption) => update({ stackDir: o.data === 'down' || o.data === 'up' || o.data === 'queue' ? o.data : 'auto' })}
+			/>
 			<DropdownItem
 				label={t('appearance.layout')} disabled={off} selectedOption={s.layout}
 				rgOptions={LAYOUTS.map((l) => opt(l.id, t(`layout.${l.id}` as any)))}
@@ -471,6 +500,13 @@ const Editor = ({ wide }: { wide: boolean }) => {
 				label={t('behavior.showDesc')} description={t('behavior.showDescDesc')} disabled={off}
 				checked={s.showDescription} onChange={(v: boolean) => { update({ showDescription: v }); bump(); }}
 			/>
+			{s.stackDir !== 'queue' ? (
+				<SliderField
+					label={t('behavior.maxOnScreen')} description={t('behavior.maxOnScreenDesc')} disabled={off}
+					value={s.maxOnScreen ?? 3} min={0} max={6} step={1} showValue={true}
+					onChange={(v: number) => update({ maxOnScreen: v })}
+				/>
+			) : null}
 			<SliderField
 				label={t('behavior.queue')} description={t('behavior.queueDesc')} disabled={off}
 				value={s.queueSeconds} min={0} max={10} step={1} showValue={true} valueSuffix=" s"
@@ -570,12 +606,20 @@ const Editor = ({ wide }: { wide: boolean }) => {
 							{t('studio.tierCommon')}: {presetNameById(g.common)} · {t('studio.tierRare')}: {presetNameById(g.rare)}
 						</div>
 					</div>
-					<DialogButton
-						style={{ width: 110, minWidth: 110, height: 32 }}
-						onClick={() => { setGamePreset(appid, 'common', ''); setS(setGamePreset(appid, 'rare', '')); }}
-					>
-						{t('studio.remove')}
-					</DialogButton>
+					<div style={{ display: 'flex', gap: 6, flex: '0 0 auto' }}>
+						<DialogButton
+							style={{ width: 110, minWidth: 110, height: 32, boxShadow: target?.appid === Number(appid) ? 'inset 0 -2px 0 #fff' : 'none' }}
+							onClick={() => setPicked({ appid: Number(appid), name: appName(appid) })}
+						>
+							{t('studio.change')}
+						</DialogButton>
+						<DialogButton
+							style={{ width: 110, minWidth: 110, height: 32 }}
+							onClick={() => { setGamePreset(appid, 'common', ''); setS(setGamePreset(appid, 'rare', '')); }}
+						>
+							{t('studio.remove')}
+						</DialogButton>
+					</div>
 				</div>
 			))}
 		</DialogControlsSection>
