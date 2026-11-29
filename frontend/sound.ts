@@ -14,7 +14,9 @@ const MIME: Record<string, string> = {
 };
 
 const cache = new Map<string, string>(); // source -> data: URI
-let audio: HTMLAudioElement | undefined;
+// One element per sound that is playing: a new sound never cuts the tail of the
+// previous one (unlocks close together each get theirs).
+const playing = new Set<HTMLAudioElement>();
 let lastPlayedAt = 0;
 
 /** Load (and remember) a sound source as a data: URI. */
@@ -38,22 +40,32 @@ export async function preloadSound(source: string): Promise<string | undefined> 
 	}
 }
 
-function playUri(uri: string, volume: number): void {
+function playUri(uri: string, volume: number, report?: (ok: boolean) => void): void {
 	try {
-		if (!audio) audio = new Audio();
-		audio.src = uri;
+		const audio = new Audio(uri);
 		audio.volume = Math.max(0, Math.min(1, volume));
-		audio.currentTime = 0;
-		audio.play().then(() => { lastPlayedAt = Date.now(); }).catch(() => {});
-	} catch { /* ignore */ }
+		const done = () => { playing.delete(audio); };
+		audio.addEventListener('ended', done);
+		audio.addEventListener('error', done);
+		playing.add(audio);
+		audio.play().then(() => { lastPlayedAt = Date.now(); report?.(true); })
+			.catch(() => { done(); report?.(false); });
+	} catch {
+		report?.(false);
+	}
 }
 
-/** Play a slot value (the resolved per-game / preset sound). Returns true if it will play. */
-export function playSlot(slot?: SoundSlot): boolean {
+/** Play a slot value (the resolved per-game / preset sound). Returns true if it will
+ *  try to play; `report` then says whether it actually started (false = file missing,
+ *  unreadable or the audio refused to play). */
+export function playSlot(slot?: SoundSlot, report?: (ok: boolean) => void): boolean {
 	if (!slot || !slot.enabled || !slot.path) return false;
 	const hit = cache.get(slot.path);
-	if (hit) playUri(hit, effectiveVolume(slot.volume));
-	else void preloadSound(slot.path).then((uri) => { if (uri) playUri(uri, effectiveVolume(slot.volume)); });
+	if (hit) playUri(hit, effectiveVolume(slot.volume), report);
+	else void preloadSound(slot.path).then((uri) => {
+		if (uri) playUri(uri, effectiveVolume(slot.volume), report);
+		else report?.(false);
+	});
 	return true;
 }
 

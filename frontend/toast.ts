@@ -10,6 +10,8 @@ export interface ToastData {
   pct?: number;
   /** Fully localized rarity line (e.g. "Only 2.3% of players have this"). */
   rarityText?: string;
+  /** The achievement's description (shown only when the option is on). */
+  description?: string;
 }
 
 export interface ToastStyle {
@@ -43,6 +45,8 @@ export interface ToastOptions extends ToastStyle {
   rare: boolean;
   durationMs: number;
   width: number;
+  /** Show the achievement description under the name. */
+  showDescription?: boolean;
   /** Fired when this toast actually becomes visible (for syncing sound to display). */
   onShow?: () => void;
 }
@@ -146,8 +150,8 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
     ambAnims.push('amb_hue 4s linear infinite');
   }
   if (ambient === 'pulse' || ambient === 'flow-pulse') {
-    ambKf += `@keyframes amb_pulse{0%,100%{box-shadow:0 0 5px ${glowC};}50%{box-shadow:0 0 18px ${glowC};}}`;
-    ambAnims.push('amb_pulse 1.9s ease-in-out infinite');
+    ambKf += `@keyframes amb_pulse{0%,100%{box-shadow:0 0 6px ${glowC};}50%{box-shadow:0 0 16px ${glowC};}}`;
+    ambAnims.push('amb_pulse 2.6s ease-in-out infinite');
   }
   if (ambient === 'breathe') {
     ambKf += '@keyframes amb_breathe{0%,100%{opacity:.7;}50%{opacity:1;}}';
@@ -179,13 +183,14 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
 
   // Rare: pulsing gold glow around the card.
   const rareGlowKf = rare
-    ? `@keyframes trglow{0%,100%{box-shadow:inset 0 0 0 1px ${theme.border},0 0 14px ${hexToRgba(accB, 0.42)};}50%{box-shadow:inset 0 0 0 1px ${theme.border},0 0 34px ${hexToRgba(accB, 0.72)};}}`
+    ? `@keyframes trglow{0%,100%{box-shadow:inset 0 0 0 1px ${theme.border},0 0 12px ${hexToRgba(accB, 0.48)},0 0 30px ${hexToRgba(accB, 0.12)};}50%{box-shadow:inset 0 0 0 1px ${theme.border},0 0 12px ${hexToRgba(accB, 0.62)},0 0 30px ${hexToRgba(accB, 0.48)};}}`
     : '';
-  const cardAnim = `kf_${anim.id} ${anim.timing} both${rare ? ',trglow 2.3s ease-in-out .5s infinite' : ''}`;
+  const cardAnim = `kf_${anim.id} ${anim.timing} both${rare ? ',trglow 2.6s ease-in-out .5s infinite' : ''}`;
 
   const badgeHtml = opts.rare && opts.badge
     ? `<span class="badge">${esc(opts.badge)}</span>` : '';
   const rarityHtml = data.rarityText ? `<div class="rar">${esc(data.rarityText)}</div>` : '';
+  const descHtml = opts.showDescription && data.description ? `<div class="desc">${esc(data.description)}</div>` : '';
 
   // Icon wrapper; stamp + shockwave are entrance one-shots on it.
   const iconFxCss =
@@ -217,8 +222,9 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   }
   if (has('edgepulse') && !isStatic) {
     // Continuous outline whose glow pulses (no travelling segment).
-    fxCss += `.epulse rect{stroke:${accB};stroke-width:2.5;animation:epulse 1.9s ease-in-out infinite;}
-    @keyframes epulse{0%,100%{filter:drop-shadow(0 0 2px ${accB});opacity:.78;}50%{filter:drop-shadow(0 0 6px ${accB}) drop-shadow(0 0 13px ${accA});opacity:1;}}`;
+    // Fixed-size glows whose strength breathes (no growing radius, so no throb).
+    fxCss += `.epulse rect{stroke:${accB};stroke-width:2.5;animation:epulse 2.6s ease-in-out infinite;}
+    @keyframes epulse{0%,100%{filter:drop-shadow(0 0 4px ${hexToRgba(accB, 0.55)}) drop-shadow(0 0 13px ${hexToRgba(accA, 0.15)});opacity:.86;}50%{filter:drop-shadow(0 0 4px ${hexToRgba(accB, 1)}) drop-shadow(0 0 13px ${hexToRgba(accA, 0.85)});opacity:1;}}`;
     glowlineEl += edgeSvg('edgefx epulse', edgeRect('e'));
   }
   if (has('edgerainbow') && !isStatic) {
@@ -259,8 +265,10 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   if (has('confetti') && !isStatic) {
     const cols = fxCol ? [fxCol] : ['#ffd166', '#ff7a1a', '#4fb6ff', '#9cff9c', '#ff6ad0', '#c89cff'];
     const cx = [10, 24, 38, 52, 66, 80, 92];
-    fxCss += `.conf{position:absolute;top:-10px;width:6px;height:9px;z-index:4;pointer-events:none;opacity:0;animation:conf 1.5s ease-in both;}@keyframes conf{0%{top:-10px;opacity:0;transform:rotate(0);}10%{opacity:1;}100%{top:112%;opacity:0;transform:rotate(380deg);}}`;
-    fxEls += cx.map((x, i) => `<span class="conf" style="left:${x}%;background:${cols[i % cols.length]};animation-delay:${(i * 0.07).toFixed(2)}s;"></span>`).join('');
+    fxCss += `.conf{position:absolute;top:-10px;width:6px;height:9px;z-index:4;pointer-events:none;opacity:0;animation:conf 1.5s ease-in infinite both;}@keyframes conf{0%{top:-10px;opacity:0;transform:rotate(0);}10%{opacity:1;}100%{top:112%;opacity:0;transform:rotate(380deg);}}`;
+    // Keeps falling for the whole toast; slightly different speeds so the pieces
+    // drift apart instead of repeating as one block.
+    fxEls += cx.map((x, i) => `<span class="conf" style="left:${x}%;background:${cols[i % cols.length]};animation-delay:${(i * 0.07).toFixed(2)}s;animation-duration:${(1.5 + (i % 3) * 0.2).toFixed(2)}s;"></span>`).join('');
   }
   if (has('blooddrip') && !isStatic) {
     // Blood drops forming at the top edge and trickling down. Always red (blood),
@@ -275,8 +283,9 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
     // the fx color if one is set. Teardrop-ish droplets falling top -> bottom.
     const bc = fxCol || '#ff2a2a';
     const rx = [8, 20, 31, 44, 56, 68, 80, 90, 15, 50, 85];
-    fxCss += `.brain{position:absolute;top:-12px;width:5px;height:9px;z-index:4;pointer-events:none;opacity:0;border-radius:50% 50% 50% 50%/60% 60% 42% 42%;background:linear-gradient(180deg,#5a0000,${bc});box-shadow:0 0 4px ${hexToRgba(bc, 0.5)};animation:brain 1.5s ease-in both;}@keyframes brain{0%{top:-12px;opacity:0;}12%{opacity:1;}100%{top:112%;opacity:.15;}}`;
-    fxEls += rx.map((x, i) => `<span class="brain" style="left:${x}%;animation-delay:${(i * 0.09).toFixed(2)}s;"></span>`).join('');
+    fxCss += `.brain{position:absolute;top:-12px;width:5px;height:9px;z-index:4;pointer-events:none;opacity:0;border-radius:50% 50% 50% 50%/60% 60% 42% 42%;background:linear-gradient(180deg,#5a0000,${bc});box-shadow:0 0 4px ${hexToRgba(bc, 0.5)};animation:brain 1.5s ease-in infinite both;}@keyframes brain{0%{top:-12px;opacity:0;}12%{opacity:1;}100%{top:112%;opacity:.15;}}`;
+    // Rains for the whole toast; varied speeds keep it from looking like one block.
+    fxEls += rx.map((x, i) => `<span class="brain" style="left:${x}%;animation-delay:${(i * 0.09).toFixed(2)}s;animation-duration:${(1.4 + (i % 4) * 0.18).toFixed(2)}s;"></span>`).join('');
   }
 
   const style = `
@@ -301,6 +310,7 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   .eb{font-size:${lay.eyebrowPx}px;font-weight:700;letter-spacing:2px;text-transform:uppercase;${eyebrowStyle}}
   .badge{display:inline-block;margin-left:8px;padding:1px 7px;font-size:10px;font-weight:800;letter-spacing:1px;border-radius:2px;color:#15100a;background:linear-gradient(90deg,${accA},${accB});vertical-align:middle;}
   .nm{font-size:${lay.namePx}px;font-weight:800;color:${theme.nameColor};line-height:1.2;word-break:break-word;text-shadow:0 1px 2px rgba(0,0,0,0.8),0 0 6px rgba(0,0,0,0.5);}
+  .desc{font-size:${lay.rarityPx}px;font-weight:500;color:${theme.nameColor};opacity:.82;line-height:1.25;margin-top:1px;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;}
   .rar{font-size:${lay.rarityPx}px;font-weight:600;color:${theme.rarityColor};margin-top:1px;}
   .rar b{color:${theme.pctColor};}
   @keyframes kf_out{to{opacity:0;transform:translateY(-22px) scale(.98);}}
@@ -318,6 +328,7 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
       <div class="txt">
         <div class="eb">${esc(opts.eyebrow)}${badgeHtml}</div>
         <div class="nm">${esc(data.name)}</div>
+        ${descHtml}
         ${rarityHtml}
       </div>
     </div>

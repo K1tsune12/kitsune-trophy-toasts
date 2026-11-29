@@ -177,6 +177,7 @@ export function buildOpts(s: AchSettings, rare: boolean, look: LookTier): ToastO
     rare,
     durationMs: rare ? s.durationRareMs : s.durationCommonMs,
     width: s.width,
+    showDescription: s.showDescription,
     position: s.position,
     layout: s.layout,
     themeId: look.theme,

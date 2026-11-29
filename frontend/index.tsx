@@ -12,7 +12,7 @@ import { findPreset, presetPatchTier, resolveLook } from './presets';
 import { SettingsPanel, openStudio } from './SettingsPanel';
 import { type AchSettings, getSettings, importCustomPresets, initSettings, saveSettings } from './settings';
 import { cachedSounds, preloadConfigured } from './sound';
-import { installTakeover, takeoverState, testToast, uninstallTakeover } from './takeover';
+import { handlesAchievementSound, installTakeover, takeoverState, testToast, uninstallTakeover } from './takeover';
 
 void initLanguage();
 void initSettings().then((s) => {
@@ -24,8 +24,11 @@ installTakeover();
 initGameData();
 
 // Small diagnostics / scripting hook (handy for support and automated tests).
+// handlesAchievementSound is also read by Kitsune Notifications, which skips its own
+// achievement sound while ours plays.
 (window as any).__kitsuneTrophyToasts = {
 	version: PLUGIN_VERSION,
+	handlesAchievementSound: () => handlesAchievementSound(),
 	test: (rare: boolean, appid?: number) => testToast(!!rare, appid),
 	openStudio: () => openStudio(),
 	settings: () => getSettings(),

@@ -72,6 +72,7 @@ function previewData(rare: boolean): ToastData {
 		name: rare ? t('toast.sampleRare') : t('toast.sampleCommon'),
 		pct,
 		rarityText: t('toast.rarity', { pct: pct.toFixed(1) }),
+		description: rare ? t('toast.sampleDescRare') : t('toast.sampleDescCommon'),
 	};
 }
 
@@ -162,7 +163,7 @@ const Editor = ({ wide }: { wide: boolean }) => {
 		return () => { on = false; };
 	}, [fontId]);
 	const previewKey = JSON.stringify([look.theme, look.anim, look.accent, look.ambient, look.font, look.fxColor, look.fx,
-		s.width, s.layout, s.bgOpacity, s.cardOpacity, rare, nonce, lang]);
+		s.width, s.layout, s.bgOpacity, s.cardOpacity, s.showDescription, rare, nonce, lang]);
 	const html = useMemo(
 		() => renderPreviewHtml(previewData(rare), buildOpts(s, rare, look)) + `<!--p${nonce}-->`,
 		[previewKey],
@@ -428,6 +429,26 @@ const Editor = ({ wide }: { wide: boolean }) => {
 				rgOptions={POSITIONS.map((p) => opt(p.id, t(`pos.${p.id}` as any)))}
 				onChange={(o: SingleDropdownOption) => update({ position: o.data as string })}
 			/>
+			<SliderField
+				label={t('behavior.offsetX')} description={t('behavior.offsetDesc')} disabled={off}
+				value={s.offsetX} min={-900} max={900} step={5} showValue={true} valueSuffix=" px"
+				onChange={(v: number) => update({ offsetX: v })}
+			/>
+			<SliderField
+				label={t('behavior.offsetY')} disabled={off}
+				value={s.offsetY} min={-500} max={500} step={5} showValue={true} valueSuffix=" px"
+				onChange={(v: number) => update({ offsetY: v })}
+			/>
+			<DropdownItem
+				label={t('behavior.stackDir')} description={t('behavior.stackDirDesc')} disabled={off} selectedOption={s.stackDir}
+				rgOptions={[opt('auto', t('behavior.stackDirAuto')), opt('down', t('behavior.stackDirDown')), opt('up', t('behavior.stackDirUp'))]}
+				onChange={(o: SingleDropdownOption) => update({ stackDir: o.data === 'down' || o.data === 'up' ? o.data : 'auto' })}
+			/>
+			{(s.offsetX || s.offsetY) ? (
+				<DialogButton style={{ height: 34, margin: '2px 0 8px' }} disabled={off} onClick={() => update({ offsetX: 0, offsetY: 0 })}>
+					{t('behavior.offsetReset')}
+				</DialogButton>
+			) : null}
 			<DropdownItem
 				label={t('appearance.layout')} disabled={off} selectedOption={s.layout}
 				rgOptions={LAYOUTS.map((l) => opt(l.id, t(`layout.${l.id}` as any)))}
@@ -445,6 +466,15 @@ const Editor = ({ wide }: { wide: boolean }) => {
 			<ToggleField
 				label={t('behavior.autoScale')} description={t('behavior.autoScaleDesc')} disabled={off}
 				checked={s.autoScale} onChange={(v: boolean) => update({ autoScale: v })}
+			/>
+			<ToggleField
+				label={t('behavior.showDesc')} description={t('behavior.showDescDesc')} disabled={off}
+				checked={s.showDescription} onChange={(v: boolean) => { update({ showDescription: v }); bump(); }}
+			/>
+			<SliderField
+				label={t('behavior.queue')} description={t('behavior.queueDesc')} disabled={off}
+				value={s.queueSeconds} min={0} max={10} step={1} showValue={true} valueSuffix=" s"
+				onChange={(v: number) => update({ queueSeconds: v })}
 			/>
 			<div style={heading}>{t('transp.title')}</div>
 			<SliderField

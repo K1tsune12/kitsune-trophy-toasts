@@ -10,10 +10,11 @@ It is the desktop port of [Decky Trophy Toasts](https://github.com/K1tsune12/dec
 - **Live preview.** The settings page shows the toast as you tweak it. The preview and the real toast are the same document, so what you see is what you get.
 - **Presets.** Ready-made looks (Kitsune, Clean & Subtle, Big Party, Neon Arcade, Vampyr, Halloween, Ghost, Toxic, Frostbite, plus one per theme), your own saved presets (one tier or both), export/import to a file.
 - **Per-game presets** and a **default preset** for every other game. A saved preset carries its sound too, so a game can have its own look *and* sound.
-- **Deeply customizable**, separately for common and rare: 14 themes, 4 layouts, 9 entrance effects, 6 screen positions, accent color, accent-bar animation, one outline effect, one particle effect, extra flair toggles, effect color, fonts, width, background and whole-card opacity, on-screen duration.
-- **Sounds.** Six bundled sounds or your own audio file (MP3, WAV, OGG, M4A, FLAC, Opus), per tier, with per-sound and master volume. Steam's own achievement sound is skipped when ours plays.
+- **Deeply customizable**, separately for common and rare: 14 themes, 4 layouts, 9 entrance effects, 6 screen positions, accent color, accent-bar animation, one outline effect, one particle effect (it keeps going for the whole toast), extra flair toggles, effect color, fonts, width, background and whole-card opacity, on-screen duration.
+- **Sounds.** Six bundled sounds or your own audio file (MP3, WAV, OGG, M4A, FLAC, Opus), per tier, with per-sound and master volume. Steam's own achievement sound is skipped when ours plays, and so is the custom achievement sound of [Kitsune Notifications](https://github.com/K1tsune12/kitsune-notifications). If our sound cannot play (file missing or unreadable), the usual sound plays instead.
 - **Works offline.** The display fonts ship inside the plugin (SIL OFL, see `assets/fonts/OFL.txt`) — nothing is requested from Google Fonts. Achievement icons and rarity are cached on disk the first time a game runs online.
-- **Several unlocks at once** stack instead of overlapping.
+- **Optional description** under the achievement's name (up to 3 lines).
+- **Several unlocks at once** stack instead of overlapping; when a new one arrives, the ones already on screen can be shortened (seconds per toast, 0 = full duration).
 - **Never leaves you without a notification.** If anything goes wrong while taking a toast over, it is handed back to Steam untouched.
 - **English and Brazilian Portuguese**, following Steam's language by default.
 

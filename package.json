@@ -5,7 +5,7 @@
   },
   "type": "module",
   "name": "kitsune-trophy-toasts",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Big, animated achievement-unlock toasts for desktop Steam, with themes, effects, sounds and extra flair for rare achievements.",
   "main": "./frontend/index.jsx",
   "author": "Kitsune",

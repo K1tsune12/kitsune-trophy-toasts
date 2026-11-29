@@ -38,8 +38,19 @@ export interface AchSettings {
 	scale: number;
 	/** Keep the card the same share of the screen at any resolution and display scaling. */
 	autoScale: boolean;
+	/** Show the achievement's description under its name. */
+	showDescription: boolean;
+	/** When a new unlock arrives, toasts already on screen are cut down to this many
+	 *  seconds (0 = always the full duration). */
+	queueSeconds: number;
 	/** Where on screen the toast appears. */
 	position: string;
+	/** Custom nudge from that position, px on a 1920x1080 screen (+ = right / down). */
+	offsetX: number;
+	offsetY: number;
+	/** Where each new toast goes while others are on screen ('auto' = below at the
+	 *  top of the screen, above at the bottom). */
+	stackDir: 'auto' | 'down' | 'up';
 	/** Card layout/arrangement. */
 	layout: string;
 	// --- look, per tier (ids reference themes.ts) ---
@@ -88,7 +99,12 @@ export const DEFAULT_SETTINGS: AchSettings = {
 	width: 480,
 	scale: 100,
 	autoScale: true,
+	showDescription: false,
+	queueSeconds: 4,
 	position: 'top-center',
+	offsetX: 0,
+	offsetY: 0,
+	stackDir: 'auto',
 	layout: 'standard',
 	themeCommon: 'kitsune-glass',
 	themeRare: 'kitsune-gold',

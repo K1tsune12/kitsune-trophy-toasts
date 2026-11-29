@@ -67,11 +67,15 @@ interface Prepared {
 	ready: boolean;
 	showAsked: boolean;
 	started: boolean;
+	startedAt: number;
+	exitAt: number;              // when our exit animation starts (0 = not scheduled)
 	failed: boolean;
 	exitTimer?: ReturnType<typeof setTimeout>;
 	place?: () => void;
 	applyScale?: () => void;       // push p.k into the window's frame style
 	giveBackWindow?: () => void;   // undo our resize/move (Steam's own toast shows again)
+	soundFallback?: () => void;    // replay Steam's own sound path if ours fails
+	soundFellBack?: boolean;
 }
 
 const prepared = new Map<string, Prepared>();
@@ -111,10 +115,12 @@ function decide(p: Prepared, n: any, pct: number | undefined, test: boolean): bo
 	const a = p.unlock;
 	let rare = typeof pct === 'number' ? pct < s.rareThreshold : false;
 	let name = a.name || t('toast.unlocked');
+	let description = a.description.trim();
 	if (test) {
 		rare = p.opts.rare;
 		pct = rare ? 2.3 : 47.5;
 		name = rare ? t('toast.sampleRare') : t('toast.sampleCommon');
+		description = rare ? t('toast.sampleDescRare') : t('toast.sampleDescCommon');
 	} else if (!rare && !s.showForCommon) {
 		return false;                              // common unlocks stay with Steam
 	}
@@ -126,6 +132,7 @@ function decide(p: Prepared, n: any, pct: number | undefined, test: boolean): bo
 		icon: test ? undefined : (p.iconUri || a.image || undefined),
 		pct,
 		rarityText: typeof pct === 'number' ? t('toast.rarity', { pct: fmtPct(pct) }) : undefined,
+		description: description || undefined,
 	};
 	p.visibleMs = Math.max(2500, p.opts.durationMs);
 	// Steam adds its own fade-in + fade-out states around the display time.
@@ -146,7 +153,7 @@ function onPopped(n: any): void {
 	const p: Prepared = {
 		key: String(n.notificationID), unlock: a, data: { name: a.name }, opts: buildOpts(s, !!test?.rare, resolveLook(s, !!test?.rare, a.appid)),
 		visibleMs: 0, createdAt: Date.now(), assets: Promise.resolve(), slot: -1, k: 1, cardH: EST_CARD_H,
-		ready: false, showAsked: false, started: false, failed: false,
+		ready: false, showAsked: false, started: false, startedAt: 0, exitAt: 0, failed: false,
 	};
 	const known = knownPct(a.appid, a.id) ?? (a.pct > 0 ? a.pct : undefined);
 	// Rarity unknown yet (first unlock since the game started, or the client had no
@@ -174,6 +181,7 @@ function onPopped(n: any): void {
 		}
 		await warm();
 	})().catch(() => {});
+	shortenOnScreen();
 	prepared.set(p.key, p);
 	if (test) forced = { ...test, until: 0 };
 	dlog(`prepared ${p.key} app=${a.appid} rare=${p.opts.rare} pct=${known}`);
@@ -250,14 +258,25 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 	const width = Math.round((cardW + 2 * PAD) * k);
 	const height = Math.round((p.cardH + 2 * PAD) * k);
 	const pos = p.opts.position || 'top-center';
-	let stack = 0;
-	for (let i = 0; i < p.slot; i++) stack += ((slots[i]?.cardH ?? EST_CARD_H) + STACK_GAP) * (slots[i]?.k ?? k);
-	const x = pos.endsWith('left') ? area.l + (MARGIN - PAD) * k
-		: pos.endsWith('right') ? area.l + area.w - (MARGIN + cardW + PAD) * k
-		: area.l + (area.w - width) / 2;
-	const y = pos.startsWith('bottom') ? area.t + area.h - (MARGIN + p.cardH + PAD) * k - stack
-		: area.t + (MARGIN - PAD) * k + stack;
-	return { x: Math.round(x), y: Math.round(y), width, height, cardW };
+	const s = getSettings();
+	const bottom = pos.startsWith('bottom');
+	const dir = s.stackDir === 'up' || s.stackDir === 'down' ? s.stackDir : bottom ? 'up' : 'down';
+	const hOf = (i: number) => (slots[i]?.cardH ?? EST_CARD_H) * (slots[i]?.k ?? k);
+	const gap = STACK_GAP * k;
+	// The first slot's card sits at the position plus the user's nudge (1920x1080 px,
+	// scaled like the card); each next slot goes below or above the previous one.
+	let top = (bottom ? area.t + area.h - MARGIN * k - hOf(0) : area.t + MARGIN * k)
+		+ (Number(s.offsetY) || 0) * k;
+	top = Math.max(area.t, Math.min(area.t + area.h - hOf(0), top));
+	for (let i = 1; i <= p.slot; i++) top = dir === 'up' ? top - gap - hOf(i) : top + hOf(i - 1) + gap;
+	top = Math.max(area.t, Math.min(area.t + area.h - p.cardH * k, top));   // never off screen
+	let left = pos.endsWith('left') ? area.l + MARGIN * k
+		: pos.endsWith('right') ? area.l + area.w - (MARGIN + cardW) * k
+		: area.l + (area.w - cardW * k) / 2;
+	left = Math.max(area.l, Math.min(area.l + area.w - cardW * k, left + (Number(s.offsetX) || 0) * k));
+	const nx = left - PAD * k;
+	const ny = top - PAD * k;
+	return { x: Math.round(nx), y: Math.round(ny), width, height, cardW };
 }
 
 // --- step 2: Steam created the popup for it -----------------------------------------
@@ -302,6 +321,32 @@ function handBack(p: Prepared, why: string): void {
 	if (p.exitTimer) clearTimeout(p.exitTimer);
 	releaseSlot(p);
 	prepared.delete(p.key);
+	// Steam already asked for the sound and we swallowed it: give it back.
+	if (p.showAsked && !p.started) soundFailed(p);
+}
+
+/** Our sound could not play: let Steam's own sound path run instead, so another
+ *  plugin's custom achievement sound (or Steam's default) still plays. */
+function soundFailed(p: Prepared): void {
+	if (p.soundFellBack) return;
+	p.soundFellBack = true;
+	const fb = p.soundFallback;
+	p.soundFallback = undefined;
+	if (fb) {
+		backend.log(`sound fallback ${p.key}`);
+		try { fb(); } catch { /* ignore */ }
+	}
+}
+
+/** True while one of our toasts owns the achievement sound. Other plugins (Kitsune
+ *  Notifications) read this through window.__kitsuneTrophyToasts so they skip their
+ *  own achievement sound instead of playing on top of ours. */
+export function handlesAchievementSound(): boolean {
+	const now = Date.now();
+	for (const p of prepared.values()) {
+		if (!p.failed && !p.soundFellBack && p.sound?.enabled && p.sound.path && now - p.createdAt < 15000) return true;
+	}
+	return false;
 }
 
 function start(p: Prepared): void {
@@ -310,17 +355,43 @@ function start(p: Prepared): void {
 	try {
 		p.frame?.contentDocument?.documentElement.classList.remove('ktt-wait');
 	} catch { /* ignore */ }
-	playSlot(p.sound);
+	playSlot(p.sound, (ok) => { if (!ok) soundFailed(p); });
+	p.startedAt = Date.now();
+	scheduleExit(p, p.startedAt + Math.max(400, p.visibleMs - EXIT_MS));
+	if (forced?.resolve) { forced.resolve(true); forced = null; }
+	lastToast = { key: p.key, rare: p.opts.rare, name: p.data.name, started: true, failed: false, cardH: p.cardH, at: Date.now() };
+	dlog(`started ${p.key}`);
+}
+
+/** Start our exit animation at `at` (ms epoch). An exit that ends well before Steam
+ *  closes the window also frees the card's spot, so the next toast can take it. */
+function scheduleExit(p: Prepared, at: number): void {
+	if (p.exitTimer) clearTimeout(p.exitTimer);
+	p.exitAt = at;
 	p.exitTimer = setTimeout(() => {
 		try {
 			const doc = p.frame?.contentDocument;
 			doc?.getElementById('card')?.classList.add('out');
 			doc?.querySelectorAll('.edgefx').forEach((el) => el.classList.add('out'));
 		} catch { /* ignore */ }
-	}, Math.max(400, p.visibleMs - EXIT_MS));
-	if (forced?.resolve) { forced.resolve(true); forced = null; }
-	lastToast = { key: p.key, rare: p.opts.rare, name: p.data.name, started: true, failed: false, cardH: p.cardH, at: Date.now() };
-	dlog(`started ${p.key}`);
+		if (p.startedAt + p.visibleMs - at > 600) {
+			// Leaving early: once the exit has played, the spot is free again.
+			p.exitTimer = setTimeout(() => releaseSlot(p), EXIT_MS);
+		}
+	}, Math.max(0, at - Date.now()));
+}
+
+/** A new unlock arrived: cut the toasts already on screen down to the user's
+ *  "seconds per toast when more arrive" (never below what each has already shown). */
+function shortenOnScreen(): void {
+	const secs = Number(getSettings().queueSeconds) || 0;
+	if (!(secs > 0)) return;
+	const now = Date.now();
+	for (const q of prepared.values()) {
+		if (!q.started || q.failed || !q.exitAt) continue;
+		const at = Math.max(q.startedAt + secs * 1000 - EXIT_MS, now + 150);
+		if (at < q.exitAt - 50) scheduleExit(q, at);
+	}
 }
 
 function onPopupCreated(popup: any): void {
@@ -527,7 +598,11 @@ export function installTakeover(attempt = 0): void {
 					p.showAsked = true;
 					if (p.ready) start(p);
 					else setTimeout(() => { if (!p.started && !p.failed) { if (p.ready) start(p); else handBack(p, 'card not ready in time'); } }, 1500);
-					if (p.sound?.enabled && p.sound.path) return undefined;   // ours replaces it
+					if (p.sound?.enabled && p.sound.path) {               // ours replaces it
+						const self = this;
+						p.soundFallback = () => orig.apply(self, args);
+						return undefined;
+					}
 				}
 			}
 			return orig.apply(this, args);
