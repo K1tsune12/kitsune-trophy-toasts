@@ -182,7 +182,7 @@ const Editor = ({ wide }: { wide: boolean }) => {
 		return () => { on = false; };
 	}, [fontId]);
 	const previewKey = JSON.stringify([look.theme, look.anim, look.accent, look.ambient, look.font, look.fxColor, look.fx,
-		s.width, s.layout, s.bgOpacity, s.cardOpacity, s.showDescription, rare, nonce, lang]);
+		s.width, s.minHeight, s.layout, s.bgOpacity, s.cardOpacity, s.showDescription, rare, nonce, lang]);
 	const html = useMemo(
 		() => renderPreviewHtml(previewData(rare), buildOpts(s, rare, look)) + `<!--p${nonce}-->`,
 		[previewKey],
@@ -504,8 +504,13 @@ const Editor = ({ wide }: { wide: boolean }) => {
 				onChange={(o: SingleDropdownOption) => { update({ layout: o.data as string }); bump(); }}
 			/>
 			<SliderField
-				label={t('behavior.width')} disabled={off} value={s.width} min={300} max={720} step={20} showValue={true} valueSuffix=" px"
+				label={t('behavior.width')} disabled={off} value={s.width} min={300} max={1000} step={20} showValue={true} valueSuffix=" px"
 				onChange={(v: number) => update({ width: v })}
+			/>
+			<SliderField
+				label={t('behavior.height')} description={t('behavior.heightDesc')} disabled={off}
+				value={s.minHeight} min={0} max={240} step={10} showValue={true} valueSuffix=" px"
+				onChange={(v: number) => update({ minHeight: v })}
 			/>
 			<SliderField
 				label={t('behavior.size')} description={t('behavior.sizeDesc')} disabled={off}

@@ -34,6 +34,8 @@ export interface AchSettings {
 	durationRareMs: number;
 	/** Card width in logical px (height adapts to content). */
 	width: number;
+	/** Minimum card height in px (0 = fits the text). */
+	minHeight: number;
 	/** Overall size of the card, percent (scales text, icon and effects alike). */
 	scale: number;
 	/** Keep the card the same share of the screen at any resolution and display scaling. */
@@ -98,6 +100,7 @@ export const DEFAULT_SETTINGS: AchSettings = {
 	durationCommonMs: 8000,
 	durationRareMs: 10000,
 	width: 480,
+	minHeight: 0,
 	scale: 100,
 	autoScale: true,
 	showDescription: false,
