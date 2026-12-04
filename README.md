@@ -10,11 +10,11 @@ It is the desktop port of [Decky Trophy Toasts](https://github.com/K1tsune12/dec
 - **Live preview.** The settings page shows the toast as you tweak it. The preview and the real toast are the same document, so what you see is what you get.
 - **Presets.** Ready-made looks (Kitsune, Clean & Subtle, Big Party, Neon Arcade, Vampyr, Halloween, Ghost, Toxic, Frostbite, Royal Splash, plus one per theme), your own saved presets (one tier or both) that you can edit in place, export/import to a file.
 - **Per-game presets** and a **default preset** for every other game. A saved preset carries its sound too, so a game can have its own look *and* sound.
-- **Deeply customizable**, separately for common and rare: 15 themes, 4 layouts, 9 entrance effects, 6 screen positions plus a custom one (moved freely from the center of the screen), accent color, accent-bar animation, one outline effect, one particle effect (it keeps going for the whole toast), extra flair toggles, effect color, fonts, width, background and whole-card opacity, on-screen duration.
+- **Deeply customizable**, separately for common and rare: 15 themes, 4 layouts, 9 entrance effects, 6 screen positions plus a custom one (moved freely from the center of the screen), accent color, accent-bar animation, one outline effect, one particle effect (it keeps going for the whole toast), extra flair toggles, effect color, fonts, width, height, background and whole-card opacity, on-screen duration. A toast never leaves before its sound has finished.
 - **Sounds.** Six bundled sounds or your own audio file (MP3, WAV, OGG, M4A, FLAC, Opus), per tier, with per-sound and master volume. Steam's own achievement sound is skipped when ours plays, and so is the custom achievement sound of [Kitsune Notifications](https://github.com/K1tsune12/kitsune-notifications). If our sound cannot play (file missing or unreadable), the usual sound plays instead.
 - **Works offline.** The display fonts ship inside the plugin (SIL OFL, see `assets/fonts/OFL.txt`) — nothing is requested from Google Fonts. Achievement icons and rarity are cached on disk the first time a game runs online.
 - **Optional description** under the achievement's name (up to 3 lines).
-- **Several unlocks at once** stack without ever covering each other (below or above the previous one, or automatic by position), or show one at a time in the same spot. At most 3 are on screen at once by default; the rest wait and show as the next group once the screen is clear. Each toast of a burst lasts the seconds you pick (0 = full duration).
+- **Several unlocks at once** stack without ever covering each other (below or above the previous one, or automatic by position), or show one at a time in the same spot. At most 3 are on screen at once by default; the rest wait and show as the next group once the screen is clear. Each toast of a burst lasts the seconds you pick (0 = full duration), but never ends before its sound.
 - **Never leaves you without a notification.** If anything goes wrong while taking a toast over, it is handed back to Steam untouched.
 - **English and Brazilian Portuguese**, following Steam's language by default.
 
@@ -44,7 +44,7 @@ Open Millennium, go to Plugins, find Kitsune Trophy Toasts and click Configure, 
 - **Look** - presets and every visual option for the selected tier.
 - **Sounds** - the sound of the selected tier and the master volume.
 - **Presets** - save the current style under a name, apply/delete saved ones, export/import.
-- **General** - on/off, show for common achievements, rare threshold, position (top center by default), layout, width, size, adapt-to-screen scaling (the card keeps the same share of the screen at any resolution and display scaling), transparency, language.
+- **General** - on/off, show for common achievements, rare threshold, position (top center by default), layout, width, height (0 = fits the text; taller centers the text and grows the icon), size, adapt-to-screen scaling (the card keeps the same share of the screen at any resolution and display scaling), transparency, language.
 - **Per game** - the default preset, and a preset for any game in your library (pick it from the list or search for it).
 - **Advanced** - debug logging and a check for updates button.
 
