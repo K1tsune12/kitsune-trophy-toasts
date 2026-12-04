@@ -101,10 +101,12 @@ function screenLimit(): number {
 }
 /** Seconds per toast inside a burst (0 = full duration). */
 const burstSecs = () => Math.max(0, Number(getSettings().queueSeconds) || 0);
-/** The shortest a toast may show: until its sound has finished, then its exit
- *  (0 when it has no sound of its own, or ours failed and Steam's played). */
+/** With "last until its sound ends" on for its tier, the shortest a toast may show:
+ *  until its sound has finished, then its exit (0 when the option is off, it has no
+ *  sound of its own, or ours failed and Steam's played). */
+const untilSound = (rare: boolean) => { const s = getSettings(); return rare ? !!s.untilSoundEndsRare : !!s.untilSoundEndsCommon; };
 function soundFloorMs(p: Prepared): number {
-	if (p.soundFellBack) return 0;
+	if (p.soundFellBack || !untilSound(!!p.opts.rare)) return 0;
 	const ms = soundLengthMs(p.sound);
 	return ms > 0 ? ms + EXIT_MS : 0;
 }
@@ -188,7 +190,7 @@ function onPopped(n: any): void {
 		// that much longer. A generous guess; the card leaves on our own timer anyway.
 		const secs = burstSecs();
 		const longest = Math.max(2500, s.durationRareMs, s.durationCommonMs);
-		const sounds = Math.max(soundLengthMs(s.soundCommon), soundLengthMs(s.soundRare)) + EXIT_MS;
+		const sounds = Math.max(untilSound(false) ? soundLengthMs(s.soundCommon) : 0, untilSound(true) ? soundLengthMs(s.soundRare) : 0) + EXIT_MS;
 		const each = Math.max(secs > 0 ? Math.min(longest, secs * 1000) : longest, sounds) + EXIT_MS + 250;
 		let current = 0;
 		for (const q of showing) current = Math.max(current, q.exitAt ? q.exitAt + EXIT_MS - now : each);
@@ -456,7 +458,7 @@ function start(p: Prepared): void {
 	p.startedAt = Date.now();
 	const secs = burstSecs();
 	const cut = (p.burst || waiting.length) && secs > 0 ? Math.min(p.visibleMs, secs * 1000) : p.visibleMs;
-	// Never before its sound has finished, even when cut for a queue.
+	// Never before its sound has finished (when the option is on), even when cut for a queue.
 	const showMs = Math.max(cut, soundFloorMs(p));
 	if (showMs > p.visibleMs) p.visibleMs = showMs;
 	scheduleExit(p, p.startedAt + Math.max(400, showMs - EXIT_MS));

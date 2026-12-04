@@ -302,6 +302,11 @@ const Editor = ({ wide }: { wide: boolean }) => {
 				value={Math.round((rare ? s.durationRareMs : s.durationCommonMs) / 1000)} min={3} max={15} step={1} showValue={true}
 				onChange={(v: number) => update(rare ? { durationRareMs: v * 1000 } : { durationCommonMs: v * 1000 })}
 			/>
+			<ToggleField
+				label={t('behavior.untilSound')} description={t('behavior.untilSoundDesc')} disabled={off}
+				checked={rare ? s.untilSoundEndsRare : s.untilSoundEndsCommon}
+				onChange={(v: boolean) => update(rare ? { untilSoundEndsRare: v } : { untilSoundEndsCommon: v })}
+			/>
 		</DialogControlsSection>
 	);
 
