@@ -42,7 +42,7 @@ const en = {
   'behavior.showDesc': 'Show the achievement description',
   'behavior.showDescDesc': 'Adds the description under the name (up to 3 lines).',
   'behavior.queue': 'Seconds per toast when more arrive',
-  'behavior.queueDesc': 'When several unlocks come together, each of their toasts lasts this long (the last one too). 0 = always the full duration.',
+  'behavior.queueDesc': 'When several unlocks come together, each of their toasts lasts this long (the last one too), but never ends before its sound. 0 = always the full duration.',
 
   'transp.title': 'Transparency',
   'transp.bg': 'Background opacity',
@@ -248,7 +248,7 @@ const ptBR: Record<Key, string> = {
   'behavior.showDesc': 'Mostrar a descrição da conquista',
   'behavior.showDescDesc': 'Adiciona a descrição embaixo do nome (até 3 linhas).',
   'behavior.queue': 'Segundos por toast quando chegam mais',
-  'behavior.queueDesc': 'Quando várias conquistas chegam juntas, cada toast dura esse tempo (a última também). 0 = sempre a duração completa.',
+  'behavior.queueDesc': 'Quando várias conquistas chegam juntas, cada toast dura esse tempo (a última também), mas nunca acaba antes do som dele. 0 = sempre a duração completa.',
 
   'transp.title': 'Transparência',
   'transp.bg': 'Opacidade do fundo',

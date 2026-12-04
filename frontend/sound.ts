@@ -14,6 +14,7 @@ const MIME: Record<string, string> = {
 };
 
 const cache = new Map<string, string>(); // source -> data: URI
+const lengths = new Map<string, number>(); // source -> length in ms
 // One element per sound that is playing: a new sound never cuts the tail of the
 // previous one (unlocks close together each get theirs).
 const playing = new Set<HTMLAudioElement>();
@@ -33,11 +34,44 @@ export async function preloadSound(source: string): Promise<string | undefined> 
 			const res = await backend.readSoundFile({ path: source });
 			if (res.ok && res.data) uri = `data:${MIME[res.ext || ''] || 'audio/mpeg'};base64,${res.data}`;
 		}
-		if (uri) cache.set(source, uri);
+		if (uri) {
+			cache.set(source, uri);
+			await measure(source, uri);
+		}
 		return uri;
 	} catch {
 		return undefined;
 	}
+}
+
+/** Read a sound's length from its metadata (no playback). */
+function measure(source: string, uri: string): Promise<void> {
+	return new Promise<void>((resolve) => {
+		let done = false;
+		const finish = (ms?: number) => {
+			if (done) return;
+			done = true;
+			if (ms && isFinite(ms) && ms > 0) lengths.set(source, Math.round(ms));
+			resolve();
+		};
+		try {
+			const a = new Audio();
+			a.preload = 'metadata';
+			a.addEventListener('loadedmetadata', () => finish(a.duration * 1000));
+			a.addEventListener('error', () => finish());
+			setTimeout(() => finish(), 2000);
+			a.src = uri;
+		} catch {
+			finish();
+		}
+	});
+}
+
+/** How long a slot's sound plays, in ms (0 = off, silent, or not loaded yet). A toast
+ *  never leaves before its sound has finished (see takeover.ts). */
+export function soundLengthMs(slot?: SoundSlot): number {
+	if (!slot || !slot.enabled || !slot.path || !(effectiveVolume(slot.volume) > 0)) return 0;
+	return lengths.get(slot.path) || 0;
 }
 
 function playUri(uri: string, volume: number, report?: (ok: boolean) => void): void {

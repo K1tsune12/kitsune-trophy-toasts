@@ -23,7 +23,7 @@ import { ensurePct, iconDataUri, knownPct } from './gamedata';
 import { rarityLine, t } from './i18n';
 import { buildOpts, resolveLook } from './presets';
 import { SoundSlot, getSettings } from './settings';
-import { playSlot, preloadSound } from './sound';
+import { playSlot, preloadSound, soundLengthMs } from './sound';
 import { ToastData, ToastOptions, keepOutlineFitted, renderToastHtml } from './toast';
 
 const w = window as any;
@@ -101,6 +101,13 @@ function screenLimit(): number {
 }
 /** Seconds per toast inside a burst (0 = full duration). */
 const burstSecs = () => Math.max(0, Number(getSettings().queueSeconds) || 0);
+/** The shortest a toast may show: until its sound has finished, then its exit
+ *  (0 when it has no sound of its own, or ours failed and Steam's played). */
+function soundFloorMs(p: Prepared): number {
+	if (p.soundFellBack) return 0;
+	const ms = soundLengthMs(p.sound);
+	return ms > 0 ? ms + EXIT_MS : 0;
+}
 let forced: { rare: boolean; until: number; resolve?: (ok: boolean) => void } | null = null;
 let restore: Array<() => void> = [];
 
@@ -151,7 +158,7 @@ function decide(p: Prepared, n: any, pct: number | undefined, test: boolean): bo
 		rarityText: typeof pct === 'number' ? rarityLine(pct, rare) : undefined,
 		description: description || undefined,
 	};
-	p.visibleMs = Math.max(2500, p.opts.durationMs);
+	p.visibleMs = Math.max(2500, p.opts.durationMs, soundFloorMs(p));
 	// Steam adds its own fade-in + fade-out states around the display time.
 	n.nToastDurationMS = Math.max(500, p.visibleMs - 2 * STEAM_FADE_MS) + (p.extraMs || 0);
 	return true;
@@ -180,8 +187,9 @@ function onPopped(n: any): void {
 		// It will wait for the groups ahead of it: Steam keeps its window open (hidden)
 		// that much longer. A generous guess; the card leaves on our own timer anyway.
 		const secs = burstSecs();
-		const each = (secs > 0 ? Math.min(Math.max(2500, s.durationRareMs, s.durationCommonMs), secs * 1000)
-			: Math.max(2500, s.durationRareMs, s.durationCommonMs)) + EXIT_MS + 250;
+		const longest = Math.max(2500, s.durationRareMs, s.durationCommonMs);
+		const sounds = Math.max(soundLengthMs(s.soundCommon), soundLengthMs(s.soundRare)) + EXIT_MS;
+		const each = Math.max(secs > 0 ? Math.min(longest, secs * 1000) : longest, sounds) + EXIT_MS + 250;
 		let current = 0;
 		for (const q of showing) current = Math.max(current, q.exitAt ? q.exitAt + EXIT_MS - now : each);
 		const groupsAhead = Math.floor((others.length - showing.size) / limit);
@@ -212,6 +220,12 @@ function onPopped(n: any): void {
 			}
 		}
 		await warm();
+		// A sound loaded only now (a per-game preset's): the toast lasts as long as it.
+		const floor = soundFloorMs(p);
+		if (!p.started && !p.failed && floor > p.visibleMs) {
+			p.visibleMs = floor;
+			n.nToastDurationMS = Math.max(500, floor - 2 * STEAM_FADE_MS) + (p.extraMs || 0);
+		}
 	})().catch(() => {});
 	linkSteamEnd(p, n);
 	shortenOnScreen();
@@ -441,7 +455,10 @@ function start(p: Prepared): void {
 	playSlot(p.sound, (ok) => { if (!ok) soundFailed(p); });
 	p.startedAt = Date.now();
 	const secs = burstSecs();
-	const showMs = (p.burst || waiting.length) && secs > 0 ? Math.min(p.visibleMs, secs * 1000) : p.visibleMs;
+	const cut = (p.burst || waiting.length) && secs > 0 ? Math.min(p.visibleMs, secs * 1000) : p.visibleMs;
+	// Never before its sound has finished, even when cut for a queue.
+	const showMs = Math.max(cut, soundFloorMs(p));
+	if (showMs > p.visibleMs) p.visibleMs = showMs;
 	scheduleExit(p, p.startedAt + Math.max(400, showMs - EXIT_MS));
 	if (forced?.resolve) { forced.resolve(true); forced = null; }
 	lastToast = { key: p.key, rare: p.opts.rare, name: p.data.name, started: true, failed: false, cardH: p.cardH, at: Date.now() };
@@ -501,14 +518,15 @@ function leftScreen(p: Prepared): void {
 }
 
 /** A new unlock arrived: cut the toasts already on screen down to the user's
- *  "seconds per toast when more arrive" (never below what each has already shown). */
+ *  "seconds per toast when more arrive" (never below what each has already shown,
+ *  and never before its sound has finished). */
 function shortenOnScreen(): void {
 	const secs = Number(getSettings().queueSeconds) || 0;
 	if (!(secs > 0)) return;
 	const now = Date.now();
 	for (const q of prepared.values()) {
 		if (!q.started || q.failed || !q.exitAt) continue;
-		const at = Math.max(q.startedAt + secs * 1000 - EXIT_MS, now + 150);
+		const at = Math.max(q.startedAt + secs * 1000 - EXIT_MS, now + 150, q.startedAt + soundFloorMs(q) - EXIT_MS);
 		if (at < q.exitAt - 50) scheduleExit(q, at);
 	}
 }
