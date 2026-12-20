@@ -206,7 +206,9 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   const iconFxCss =
     `.icwrap{position:relative;flex:0 0 auto;display:inline-flex;${lay.dir === 'row' ? 'align-self:center;' : ''}${has('stamp') ? 'animation:icstamp .55s cubic-bezier(.2,1.5,.45,1) .08s both;' : ''}}` +
     (has('stamp') ? '@keyframes icstamp{0%{opacity:0;transform:scale(.4);}60%{transform:scale(1.12);}100%{opacity:1;transform:scale(1);}}' : '') +
-    (has('shockwave') ? `.icwrap::after{content:"";position:absolute;inset:0;border-radius:${r8}px;border:2px solid ${accA};opacity:0;pointer-events:none;animation:shock .8s ease-out .2s both;}@keyframes shock{0%{opacity:.7;transform:scale(1);}100%{opacity:0;transform:scale(1.8);}}` : '');
+    // The ring lives outside .card (which clips its contents to the rounded box), so it
+    // can grow past the card's edge; keepOutlineFitted() lays it over the icon.
+    (has('shockwave') ? `.edgefx.icfx{position:absolute;top:0;left:0;width:100%;height:100%;z-index:6;pointer-events:none;overflow:visible;display:block;animation:kf_${anim.id} ${anim.timing} both;}.icshock{position:absolute;left:0;top:0;width:0;height:0;box-sizing:border-box;z-index:6;border-radius:${r8}px;border:2px solid ${accA};opacity:0;pointer-events:none;visibility:hidden;animation:shock .8s ease-out .2s both;}@keyframes shock{0%{opacity:.7;transform:scale(1);}100%{opacity:0;transform:scale(1.8);}}` : '');
 
   let fxCss = '';
   let fxEls = '';
@@ -362,6 +364,7 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
       </div>
     </div>
     ${glowlineEl}
+    ${has('shockwave') && !isStatic ? '<div class="edgefx icfx"><div class="icshock"></div></div>' : ''}
   </div></div>${grow ? iconFitScript(lay.iconSize, iconFitMax(lay.iconSize, fitFloor), fitFloor) : ''}`;
   return { fontImp, style, body };
 }
@@ -422,8 +425,29 @@ export function keepOutlineFitted(doc: Document | null | undefined): void {
         (r as SVGElement).style.width = `${w - 1.5}px`;
         (r as SVGElement).style.height = `${h - 1.5}px`;
       });
+      // The icon's shockwave ring: same box as the icon, in .cardwrap's layout px.
+      const ring = doc.querySelector('.icshock') as HTMLElement | null;
+      const ic = doc.querySelector('.icwrap') as HTMLElement | null;
+      if (ring && ic) {
+        let x = 0, y = 0;
+        let el: HTMLElement | null = ic;
+        while (el && el !== wrap) {
+          x += el.offsetLeft + (el !== ic ? el.clientLeft : 0);
+          y += el.offsetTop + (el !== ic ? el.clientTop : 0);
+          el = el.offsetParent as HTMLElement | null;
+        }
+        if (el === wrap) {
+          ring.style.left = `${x}px`;
+          ring.style.top = `${y}px`;
+          ring.style.width = `${ic.offsetWidth}px`;
+          ring.style.height = `${ic.offsetHeight}px`;
+          ring.style.visibility = 'visible';
+        }
+      }
     };
     new view.ResizeObserver(fit).observe(wrap);
+    const icon = doc.querySelector('.icwrap');
+    if (icon) new view.ResizeObserver(fit).observe(icon);
     fit();
   } catch { /* cosmetic only */ }
 }
