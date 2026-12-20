@@ -29,6 +29,7 @@ import { ToastData, ToastOptions, keepOutlineFitted, renderToastHtml } from './t
 const w = window as any;
 
 const ACHIEVEMENT_ETYPE = 5;
+const MICA_MARKER = '[mica]';
 const PAD = 44;             // transparent room around the card for its glow, px
 const MARGIN = 18;          // gap between the card and the screen edge, px
 const STACK_GAP = 10;       // gap between stacked toasts, px
@@ -597,8 +598,23 @@ function onPopupCreated(popup: any): void {
 		if (p.native) noteNative();
 		let steamXY: [number, number] | null = null;
 		p.giveBackWindow = () => {
+			try { if (doc.title.includes(MICA_MARKER)) doc.title = doc.title.replace(` ${MICA_MARKER}`, ''); } catch { /* ignore */ }
 			if (steamSize[0] > 0 && steamSize[1] > 0) rawResize(steamSize[0], steamSize[1], dpiArg);
 			if (steamXY) rawMove(steamXY[0], steamXY[1], dpiArg);
+		};
+		// Frosted glass: Kitsune Mica blurs a toast window only when its title carries
+		// "[mica]" and we ask it to (after every resize; it throttles at 250 ms).
+		let micaTimer: ReturnType<typeof setTimeout> | undefined;
+		const askMica = () => {
+			if (!p.opts.glass || p.failed) return;
+			try {
+				const base = String(doc.title || '').startsWith('notificationtoasts') ? doc.title : String(win.name || 'notificationtoasts');
+				if (!base.includes(MICA_MARKER)) doc.title = `${base} ${MICA_MARKER}`;
+			} catch { /* ignore */ }
+			if (micaTimer) clearTimeout(micaTimer);
+			micaTimer = setTimeout(() => {
+				try { void (w.Millennium?.callServerMethod?.('kitsune-mica', 'PatchMarkedWindows') as Promise<unknown> | undefined)?.catch?.(() => {}); } catch { /* Mica not installed */ }
+			}, 300);
 		};
 		let narrowed = false;
 		const placeNow = () => {
@@ -615,6 +631,7 @@ function onPopupCreated(popup: any): void {
 			if (p.native) noteNative();
 			try { rawResize(r.width, r.height, dpiArg); } catch { /* ignore */ }
 			try { rawMove(r.x, r.y, dpiArg); } catch { /* ignore */ }
+			askMica();
 		};
 		p.place = () => {
 			placeNow();
