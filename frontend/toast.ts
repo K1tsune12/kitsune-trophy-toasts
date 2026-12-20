@@ -202,13 +202,16 @@ function buildParts(data: ToastData, opts: ToastOptions, opaque = false, isStati
   const fitFloor = iconFitFloor(opts.layout, minH);
   const grow = (!!descHtml || fitFloor > lay.iconSize) && lay.dir === 'row';
 
-  // Icon wrapper; stamp + shockwave are entrance one-shots on it.
+  // Icon wrapper; stamp + shockwave are entrance one-shots on it. The shockwave waits
+  // for the card's entrance to finish: during it the card is still faint (and a real
+  // toast window has only just appeared), so a ring played then was barely seen.
+  const shockDelay = Math.round(((parseFloat(anim.timing) || 0.5) + 0.15) * 100) / 100;
   const iconFxCss =
     `.icwrap{position:relative;flex:0 0 auto;display:inline-flex;${lay.dir === 'row' ? 'align-self:center;' : ''}${has('stamp') ? 'animation:icstamp .55s cubic-bezier(.2,1.5,.45,1) .08s both;' : ''}}` +
     (has('stamp') ? '@keyframes icstamp{0%{opacity:0;transform:scale(.4);}60%{transform:scale(1.12);}100%{opacity:1;transform:scale(1);}}' : '') +
     // The ring lives outside .card (which clips its contents to the rounded box), so it
     // can grow past the card's edge; keepOutlineFitted() lays it over the icon.
-    (has('shockwave') ? `.edgefx.icfx{position:absolute;top:0;left:0;width:100%;height:100%;z-index:6;pointer-events:none;overflow:visible;display:block;animation:kf_${anim.id} ${anim.timing} both;}.icshock{position:absolute;left:0;top:0;width:0;height:0;box-sizing:border-box;z-index:6;border-radius:${r8}px;border:2px solid ${accA};opacity:0;pointer-events:none;visibility:hidden;animation:shock .8s ease-out .2s both;}@keyframes shock{0%{opacity:.7;transform:scale(1);}100%{opacity:0;transform:scale(1.8);}}` : '');
+    (has('shockwave') ? `.edgefx.icfx{position:absolute;top:0;left:0;width:100%;height:100%;z-index:6;pointer-events:none;overflow:visible;display:block;animation:kf_${anim.id} ${anim.timing} both;}.icshock{position:absolute;left:0;top:0;width:0;height:0;box-sizing:border-box;z-index:6;border-radius:${r8}px;border:3px solid ${accA};opacity:0;pointer-events:none;visibility:hidden;animation:shock 1.1s ease-out ${shockDelay}s both;}@keyframes shock{0%{opacity:0;transform:scale(1);}1%{opacity:.9;transform:scale(1);}100%{opacity:0;transform:scale(2);}}` : '');
 
   let fxCss = '';
   let fxEls = '';
