@@ -51,9 +51,60 @@ local function ensure_dir(path)
     if ok_ffi then pcall(function() ffi.C.CreateDirectoryA(path, nil) end) end
 end
 
+-- io.open takes the path in the ANSI code page, so a UTF-8 path with accents
+-- ("D:\\...\\Músicas\\...") cannot be opened with it. Those go through the
+-- wide-char Windows API instead.
+local wide_ok = false
+if ok_ffi then
+    wide_ok = pcall(function()
+        ffi.cdef [[
+            int MultiByteToWideChar(unsigned int cp, unsigned long flags, const char* src, int srclen, wchar_t* dst, int dstlen);
+            void* CreateFileW(const wchar_t* name, unsigned long access, unsigned long share, void* sa, unsigned long disp, unsigned long flags, void* tmpl);
+            int GetFileSizeEx(void* h, long long* size);
+            int ReadFile(void* h, void* buf, unsigned long n, unsigned long* read, void* ov);
+            int CloseHandle(void* h);
+        ]]
+    end)
+end
+
+local function read_file_wide(path, max_bytes)
+    if not wide_ok then return nil end
+    local ok, data = pcall(function()
+        local CP_UTF8, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING = 65001, 0x80000000, 1, 3
+        local n = ffi.C.MultiByteToWideChar(CP_UTF8, 0, path, -1, nil, 0)
+        if n <= 0 then return nil end
+        local wpath = ffi.new("wchar_t[?]", n)
+        if ffi.C.MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, n) <= 0 then return nil end
+        local h = ffi.C.CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, nil, OPEN_EXISTING, 0, nil)
+        if h == nil or ffi.cast("intptr_t", h) == -1 then return nil end
+        local result
+        local size = ffi.new("long long[1]")
+        if ffi.C.GetFileSizeEx(h, size) ~= 0 then
+            local len = tonumber(size[0])
+            if len <= max_bytes then
+                local buf = ffi.new("uint8_t[?]", math.max(len, 1))
+                local got = ffi.new("unsigned long[1]")
+                if len == 0 then
+                    result = ""
+                elseif ffi.C.ReadFile(h, buf, len, got, nil) ~= 0 and got[0] == len then
+                    result = ffi.string(buf, len)
+                end
+            end
+        end
+        ffi.C.CloseHandle(h)
+        return result
+    end)
+    return ok and data or nil
+end
+
 local function read_file(path, mode)
     local f = io.open(path, mode or "rb")
-    if not f then return nil end
+    if not f then
+        if type(path) == "string" and path:find("[\128-\255]") then
+            return read_file_wide(path, MAX_SOUND_BYTES)
+        end
+        return nil
+    end
     local data = f:read("*a")
     f:close()
     return data
