@@ -4,14 +4,40 @@
 // throw and take the whole settings page down. Each control below uses Millennium's
 // when it resolved and a plain HTML stand-in otherwise, so the page always renders.
 
-import * as C from '@steambrew/client';
+// Named imports only: a namespace import (import * as) of @steambrew/client changes how
+// the Millennium build wires `callable`, and every backend call then fails.
+import {
+	DialogButton as MDialogButton,
+	DialogControlsSection as MDialogControlsSection,
+	DropdownItem as MDropdownItem,
+	Field as MField,
+	IconsModule as MIconsModule,
+	ModalRoot as MModalRoot,
+	showModal as mShowModal,
+	SliderField as MSliderField,
+	TextField as MTextField,
+	ToggleField as MToggleField,
+} from '@steambrew/client';
 import type { SingleDropdownOption } from '@steambrew/client';
 
 export type { SingleDropdownOption };
 
-const lib = C as any;
 const pick = (name: string): any => {
-	try { return lib[name]; } catch { return undefined; }
+	try {
+		switch (name) {
+			case 'DialogButton': return MDialogButton;
+			case 'DialogControlsSection': return MDialogControlsSection;
+			case 'DropdownItem': return MDropdownItem;
+			case 'Field': return MField;
+			case 'IconsModule': return MIconsModule;
+			case 'ModalRoot': return MModalRoot;
+			case 'showModal': return mShowModal;
+			case 'SliderField': return MSliderField;
+			case 'TextField': return MTextField;
+			case 'ToggleField': return MToggleField;
+			default: return undefined;
+		}
+	} catch { return undefined; }
 };
 
 /** Names of the Millennium controls that did not resolve (diagnostics). */
