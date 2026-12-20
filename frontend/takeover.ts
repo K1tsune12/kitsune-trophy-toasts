@@ -22,7 +22,7 @@ import { ensureFont } from './fonts';
 import { ensurePct, iconDataUri, knownPct } from './gamedata';
 import { rarityLine, t } from './i18n';
 import { buildOpts, resolveLook } from './presets';
-import { SoundSlot, getSettings } from './settings';
+import { SIZE_BASE, SIZE_REF_H, SIZE_REF_W, SoundSlot, getSettings } from './settings';
 import { playSlot, preloadSound, soundLengthMs } from './sound';
 import { ToastData, ToastOptions, keepOutlineFitted, renderToastHtml } from './toast';
 
@@ -36,8 +36,6 @@ const STEAM_FADE_MS = 300;  // Steam's own fade-in and fade-out states around th
 const EXIT_MS = 360;        // our exit animation (kf_out .34s) + a frame
 const READY_DEADLINE_MS = 1600;
 const EST_CARD_H = 96;
-const REF_W = 1920;         // the card's size is defined for a 1920x1080 screen at 100%
-const REF_H = 1080;
 
 interface Unlock {
 	id: string;
@@ -92,7 +90,7 @@ const slotH: number[] = [];
 const showing = new Set<Prepared>();
 const waiting: Prepared[] = [];
 let groupSize = 0;   // toasts started since the screen was last empty
-const queueMode = () => getSettings().stackDir === 'queue';
+const queueMode = () => getSettings().multiMode === 'queue';
 /** How many toasts may be on screen at once (0 = no limit). */
 function screenLimit(): number {
 	if (queueMode()) return 1;
@@ -268,24 +266,28 @@ function releaseSlot(p: Prepared): void {
 	slotH.length = slots.length;
 }
 
-/** On-screen scale of the card in a toast window, in that window's CSS pixels.
+/** How much bigger than a 1280x800 screen the toast's screen is, in that window's
+ *  CSS pixels (1 with auto-scale off).
  *
  *  A toast window's CSS pixel already follows the display scaling of its screen
  *  (devicePixelRatio 1.5 at 150%), and `screen` is that screen in CSS pixels: the
  *  monitor on the desktop, the game's own surface inside the in-game overlay. So
- *  screen size / 1920x1080 is exactly "how much bigger than a plain 1080p screen",
- *  whatever mix of resolution and scaling produced it: the card keeps the same share
- *  of the screen on a 1080p monitor, a 4K one at 100% or 200%, or a game running at
- *  720p. With auto-scale off the card follows the display scaling alone. */
+ *  screen size / 1280x800 is "how much bigger than the Steam Deck's screen", whatever
+ *  mix of resolution and scaling produced it: the card keeps the same share of the
+ *  screen on a 1080p monitor, a 4K one at 100% or 200%, or a game running at 720p.
+ *  With auto-scale off the card follows the display scaling alone. */
+function screenScale(win: any): number {
+	if (getSettings().autoScale === false) return 1;
+	const sw = Number(win?.screen?.width) || 0;
+	const sh = Number(win?.screen?.height) || 0;
+	return sw > 0 && sh > 0 ? Math.min(sw / SIZE_REF_W, sh / SIZE_REF_H) : 1;
+}
+
+/** On-screen scale of the card in a toast window, in that window's CSS pixels: the
+ *  same model as the Decky version (card px * 1.356 * size% on a 1280x800 screen). */
 function cardScale(win: any): number {
-	const s = getSettings();
-	let k = Math.max(40, Math.min(250, Number(s.scale) || 100)) / 100;
-	if (s.autoScale !== false) {
-		const sw = Number(win?.screen?.width) || 0;
-		const sh = Number(win?.screen?.height) || 0;
-		if (sw > 0 && sh > 0) k *= Math.min(sw / REF_W, sh / REF_H);
-	}
-	return Math.max(0.3, Math.min(4, k));
+	const pct = Math.max(30, Math.min(250, Number(getSettings().scale) || 55)) / 100;
+	return Math.max(0.2, Math.min(6, pct * SIZE_BASE * screenScale(win)));
 }
 
 function targetRect(p: Prepared): { x: number; y: number; width: number; height: number; cardW: number } {
@@ -312,6 +314,8 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 	// The offsets only apply to the Custom position, which starts from the center of
 	// the screen; the fixed positions ignore them.
 	const custom = pos === 'custom';
+	// Offsets are 1280x800 px and follow the screen, not the card's size (as on Decky).
+	const dk = screenScale(win);
 	const offX = custom ? Number(s.offsetX) || 0 : 0;
 	const offY = custom ? Number(s.offsetY) || 0 : 0;
 	const bottom = custom ? offY > 0 : pos.startsWith('bottom');
@@ -321,9 +325,9 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 		return q ? q.cardH * (q.k || k) : slotH[i] || EST_CARD_H * k;
 	};
 	const gap = STACK_GAP * k;
-	// The first slot's card sits at the position plus the user's nudge (1920x1080 px,
-	// scaled like the card); each next slot goes below or above the previous one.
-	let top = custom ? area.t + (area.h - hOf(0)) / 2 + offY * k
+	// The first slot's card sits at the position plus the user's nudge (1280x800 px,
+	// scaled with the screen); each next slot goes below or above the previous one.
+	let top = custom ? area.t + (area.h - hOf(0)) / 2 + offY * dk
 		: bottom ? area.t + area.h - MARGIN * k - hOf(0) : area.t + MARGIN * k;
 	top = Math.max(area.t, Math.min(area.t + area.h - hOf(0), top));
 	// The cards on screen form one band (minTop..maxBot). Each next one goes on the
@@ -344,7 +348,7 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 	let left = pos.endsWith('left') ? area.l + MARGIN * k
 		: pos.endsWith('right') ? area.l + area.w - (MARGIN + cardW) * k
 		: area.l + (area.w - cardW * k) / 2;
-	left = Math.max(area.l, Math.min(area.l + area.w - cardW * k, left + offX * k));
+	left = Math.max(area.l, Math.min(area.l + area.w - cardW * k, left + offX * dk));
 	let nx = Math.round(left - PAD * k);
 	let ny = Math.round(top - PAD * k);
 	// Once the card is showing it stays put while the others come and go.

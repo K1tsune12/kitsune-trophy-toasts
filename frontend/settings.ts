@@ -40,10 +40,15 @@ export interface AchSettings {
 	width: number;
 	/** Minimum card height in px (0 = fits the text). */
 	minHeight: number;
-	/** Overall size of the card, percent (scales text, icon and effects alike). */
+	/** Overall size of the card, percent (scales text, icon and effects alike). Same
+	 *  meaning as the Decky version's size: 100 = a card of `width` shown at 1.356x on
+	 *  a 1280x800 screen. */
 	scale: number;
 	/** Keep the card the same share of the screen at any resolution and display scaling. */
 	autoScale: boolean;
+	/** Which meaning `scale` and the offsets were saved with (2 = 1280x800, as on Decky;
+	 *  missing = the 1920x1080 model of 0.2.3 and older, converted on load). */
+	sizeModel?: number;
 	/** Show the achievement's description under its name. */
 	showDescription: boolean;
 	/** When a new unlock arrives, toasts already on screen are cut down to this many
@@ -51,12 +56,16 @@ export interface AchSettings {
 	queueSeconds: number;
 	/** Where on screen the toast appears. */
 	position: string;
-	/** Custom nudge from that position, px on a 1920x1080 screen (+ = right / down). */
+	/** Custom nudge from that position, px on a 1280x800 screen (+ = right / down). */
 	offsetX: number;
 	offsetY: number;
-	/** Where each new toast goes while others are on screen ('auto' = below at the
-	 *  top of the screen, above at the bottom). */
-	stackDir: 'auto' | 'down' | 'up' | 'queue';
+	/** Several unlocks at once: 'queue' = one after another in the same spot,
+	 *  'stack' = on screen together (as on the Decky version). */
+	multiMode: 'queue' | 'stack';
+	/** Stacked mode: where each new toast goes ('auto' = below at the top of the
+	 *  screen, above at the bottom). */
+	stackDir: 'auto' | 'down' | 'up';
+	/** Stacked mode: most cards on screen at once (0 = no limit). */
 	maxOnScreen: number;
 	/** Card layout/arrangement. */
 	layout: string;
@@ -97,6 +106,9 @@ function slot(path: string): SoundSlot {
 	return { enabled: true, path, volume: 0.7 };
 }
 
+/** Current meaning of `scale` and the offsets (see migrateSize). */
+export const SIZE_MODEL = 2;
+
 export const DEFAULT_SETTINGS: AchSettings = {
 	enabled: true,
 	showForCommon: true,
@@ -107,13 +119,15 @@ export const DEFAULT_SETTINGS: AchSettings = {
 	untilSoundEndsRare: false,
 	width: 480,
 	minHeight: 0,
-	scale: 100,
+	scale: 55,          // the 0.2.3 default size (100 in the old 1920x1080 model)
 	autoScale: true,
+	sizeModel: SIZE_MODEL,
 	showDescription: false,
 	queueSeconds: 4,
 	position: 'top-center',
 	offsetX: 0,
 	offsetY: 0,
+	multiMode: 'stack',
 	stackDir: 'auto',
 	maxOnScreen: 3,
 	layout: 'standard',
@@ -162,11 +176,42 @@ function cleanGamePresets(raw: unknown): Record<string, GamePreset> {
 	return out;
 }
 
+/** The card's size on a 1280x800 screen is (card px) * SIZE_BASE * scale%, as on the
+ *  Decky version, so the same numbers mean the same thing on both. */
+export const SIZE_BASE = 1.356;
+export const SIZE_REF_W = 1280;
+export const SIZE_REF_H = 800;
+
+/** Settings saved by 0.2.3 or older used the 1920x1080 model: size% applied to the card
+ *  as is, offsets in 1920x1080 px scaled with the card. Convert them so the toast looks
+ *  and sits exactly where it did (exact on 16:9 screens, the common case). */
+function migrateSize(raw: any): Partial<AchSettings> {
+	if (!raw || typeof raw !== 'object' || !Object.keys(raw).length || raw.sizeModel === SIZE_MODEL) return {};
+	const auto = raw.autoScale !== false;
+	const oldPct = Math.max(40, Math.min(250, Number(raw.scale) || 100));
+	// Old: k = pct * min(w/1920, h/1080). New: k = pct * 1.356 * min(w/1280, h/800),
+	// which is pct * 1.356 * 1080/800 * (h/1080) on a 16:9 screen.
+	const factor = auto ? SIZE_BASE * (1080 / SIZE_REF_H) : SIZE_BASE;
+	const scale = Math.round(oldPct / factor);
+	// Old offsets moved by off * k; new ones by off * min(w/1280, h/800) (or 1 px each
+	// with auto off), without the size%.
+	const offK = (oldPct / 100) * (auto ? SIZE_REF_H / 1080 : 1);
+	const off = (v: unknown) => Math.round((Number(v) || 0) * offK);
+	return { scale, offsetX: off(raw.offsetX), offsetY: off(raw.offsetY), sizeModel: SIZE_MODEL };
+}
+
 function hydrate(raw: Partial<AchSettings>): AchSettings {
 	const dp = raw.defaultPreset && typeof raw.defaultPreset === 'object' ? raw.defaultPreset : {};
+	const r = raw as any;
+	// 0.2.3 and older kept "one at a time" inside stackDir.
+	const multiMode: AchSettings['multiMode'] = r.multiMode === 'queue' || r.multiMode === 'stack' ? r.multiMode : r.stackDir === 'queue' ? 'queue' : 'stack';
+	const stackDir: AchSettings['stackDir'] = r.stackDir === 'down' || r.stackDir === 'up' ? r.stackDir : 'auto';
 	return {
 		...DEFAULT_SETTINGS,
 		...raw,
+		...migrateSize(raw),
+		multiMode,
+		stackDir,
 		fxCommon: sanitizeFx(Array.isArray(raw.fxCommon) ? raw.fxCommon : DEFAULT_SETTINGS.fxCommon),
 		fxRare: sanitizeFx(Array.isArray(raw.fxRare) ? raw.fxRare : DEFAULT_SETTINGS.fxRare),
 		soundCommon: { ...DEFAULT_SETTINGS.soundCommon, ...(raw.soundCommon ?? {}) },

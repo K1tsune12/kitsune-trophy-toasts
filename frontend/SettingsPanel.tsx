@@ -484,12 +484,12 @@ const Editor = ({ wide }: { wide: boolean }) => {
 			{s.position === 'custom' ? (<>
 			<SliderField
 				label={t('behavior.offsetX')} description={t('behavior.offsetDesc')} disabled={off}
-				value={s.offsetX} min={-900} max={900} step={5} showValue={true} valueSuffix=" px"
+				value={s.offsetX} min={-600} max={600} step={5} showValue={true} valueSuffix=" px"
 				onChange={(v: number) => update({ offsetX: v })}
 			/>
 			<SliderField
 				label={t('behavior.offsetY')} disabled={off}
-				value={s.offsetY} min={-500} max={500} step={5} showValue={true} valueSuffix=" px"
+				value={s.offsetY} min={-400} max={400} step={5} showValue={true} valueSuffix=" px"
 				onChange={(v: number) => update({ offsetY: v })}
 			/>
 			{(s.offsetX || s.offsetY) ? (
@@ -499,9 +499,10 @@ const Editor = ({ wide }: { wide: boolean }) => {
 			) : null}
 			</>) : null}
 			<DropdownItem
-				label={t('behavior.stackDir')} description={t('behavior.stackDirDesc')} disabled={off} selectedOption={s.stackDir}
+				label={t('behavior.stackDir')} description={t('behavior.stackDirDesc')} disabled={off} selectedOption={s.multiMode === 'queue' ? 'queue' : s.stackDir}
 				rgOptions={[opt('auto', t('behavior.stackDirAuto')), opt('down', t('behavior.stackDirDown')), opt('up', t('behavior.stackDirUp')), opt('queue', t('behavior.stackDirQueue'))]}
-				onChange={(o: SingleDropdownOption) => update({ stackDir: o.data === 'down' || o.data === 'up' || o.data === 'queue' ? o.data : 'auto' })}
+				onChange={(o: SingleDropdownOption) => update(o.data === 'queue' ? { multiMode: 'queue' }
+					: { multiMode: 'stack', stackDir: o.data === 'down' || o.data === 'up' ? o.data : 'auto' })}
 			/>
 			<DropdownItem
 				label={t('appearance.layout')} disabled={off} selectedOption={s.layout}
@@ -519,7 +520,7 @@ const Editor = ({ wide }: { wide: boolean }) => {
 			/>
 			<SliderField
 				label={t('behavior.size')} description={t('behavior.sizeDesc')} disabled={off}
-				value={s.scale} min={60} max={180} step={5} showValue={true} valueSuffix=" %"
+				value={s.scale} min={30} max={180} step={5} showValue={true} valueSuffix=" %"
 				onChange={(v: number) => update({ scale: v })}
 			/>
 			<ToggleField
@@ -530,7 +531,7 @@ const Editor = ({ wide }: { wide: boolean }) => {
 				label={t('behavior.showDesc')} description={t('behavior.showDescDesc')} disabled={off}
 				checked={s.showDescription} onChange={(v: boolean) => { update({ showDescription: v }); bump(); }}
 			/>
-			{s.stackDir !== 'queue' ? (
+			{s.multiMode !== 'queue' ? (
 				<SliderField
 					label={t('behavior.maxOnScreen')} description={t('behavior.maxOnScreenDesc')} disabled={off}
 					value={s.maxOnScreen ?? 3} min={0} max={6} step={1} showValue={true}
