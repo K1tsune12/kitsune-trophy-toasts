@@ -10,7 +10,7 @@ import { initLanguage } from './i18n';
 import { version as PLUGIN_VERSION } from '../package.json';
 import { findPreset, presetPatchTier, resolveLook } from './presets';
 import { SettingsPanel, openStudio } from './SettingsPanel';
-import { type AchSettings, getSettings, importCustomPresets, initSettings, saveSettings } from './settings';
+import { type AchSettings, getSettings, importCustomPresets, initSettings, saveSettings, settingsLoaded } from './settings';
 import { cachedSounds, preloadConfigured } from './sound';
 import { SettingsIcon, missingControls } from './ui';
 import { handlesAchievementSound, installTakeover, ownsPopup, takeoverState, testToast, uninstallTakeover } from './takeover';
@@ -41,7 +41,7 @@ initGameData();
 		const p = findPreset(id);
 		return p ? saveSettings({ ...presetPatchTier(p, false), ...presetPatchTier(p, true) }) : null;
 	},
-	state: () => ({ ...takeoverState(), sounds: cachedSounds(), missingControls: missingControls() }),
+	state: () => ({ settingsLoaded: settingsLoaded(), ...takeoverState(), sounds: cachedSounds(), missingControls: missingControls() }),
 	rarity: (appid: number) => ensurePct(appid),
 	exportPresets: () => backend.exportPresets(JSON.stringify({ app: 'kitsune-trophy-toasts', version: 1, presets: getSettings().customPresets }, null, 1)),
 	importPresets: async (path: string) => {

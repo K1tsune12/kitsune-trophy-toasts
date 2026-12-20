@@ -229,15 +229,40 @@ function hydrate(raw: Partial<AchSettings>): AchSettings {
 	};
 }
 
-/** Load the saved settings once at startup (defaults stay in place until then). */
+// True once the saved settings were read. Until then nothing is written, so settings
+// changed before the backend answered can never overwrite the saved file with defaults.
+let loaded = false;
+
+/** Load the saved settings once at startup (defaults stay in place until then). The
+ *  backend may not be up yet when the frontend loads (newer Millennium starts them
+ *  apart, and a Millennium update leaves it stopped until Steam restarts): keep asking
+ *  until it answers. */
 export async function initSettings(): Promise<AchSettings> {
-	try {
-		cache = hydrate(JSON.parse(await backend.loadSettings()) as Partial<AchSettings>);
-	} catch {
-		cache = { ...DEFAULT_SETTINGS };
+	for (let attempt = 0; ; attempt++) {
+		let text: unknown;
+		try {
+			text = await backend.loadSettings();
+		} catch {
+			text = undefined;
+		}
+		// Only a JSON object counts as an answer: an error text from Millennium ("plugin
+		// not running") must not be taken for an empty file and then saved over it.
+		let raw: unknown;
+		try { raw = typeof text === 'string' ? JSON.parse(text) : undefined; } catch { raw = undefined; }
+		if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+			cache = hydrate(raw as Partial<AchSettings>);
+			loaded = true;
+			break;
+		}
+		await new Promise((r) => setTimeout(r, attempt < 60 ? 1000 : 10000));
 	}
 	listeners.forEach((l) => l(cache));
 	return cache;
+}
+
+/** Whether the saved settings have been read (false while the backend is not up). */
+export function settingsLoaded(): boolean {
+	return loaded;
 }
 
 export function getSettings(): AchSettings {
@@ -247,10 +272,12 @@ export function getSettings(): AchSettings {
 function persist(next: AchSettings): AchSettings {
 	cache = next;
 	if (saveTimer) clearTimeout(saveTimer);
-	saveTimer = setTimeout(() => {
-		saveTimer = undefined;
-		backend.saveSettings(JSON.stringify(cache)).catch(() => {});
-	}, 350);
+	if (loaded) {
+		saveTimer = setTimeout(() => {
+			saveTimer = undefined;
+			backend.saveSettings(JSON.stringify(cache)).catch(() => {});
+		}, 350);
+	}
 	listeners.forEach((l) => l(next));
 	return next;
 }
