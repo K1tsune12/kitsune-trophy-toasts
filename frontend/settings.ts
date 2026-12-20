@@ -241,7 +241,8 @@ export async function initSettings(): Promise<AchSettings> {
 	for (let attempt = 0; ; attempt++) {
 		let text: unknown;
 		try {
-			text = await backend.loadSettings();
+			// A call made before the backend is up may never settle: give each try 3 s.
+			text = await Promise.race([backend.loadSettings(), new Promise((r) => setTimeout(() => r(undefined), 3000))]);
 		} catch {
 			text = undefined;
 		}
