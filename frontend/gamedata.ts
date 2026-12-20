@@ -13,8 +13,16 @@ const w = window as any;
 // --- running game -------------------------------------------------------------
 const running: number[] = [];
 
+/** The game Steam itself says is running (also one started before the plugin loaded). */
+function steamRunningApp(): number {
+	try {
+		const ui = w.SteamUIStore;
+		return Number(ui?.MainRunningAppID ?? ui?.MainRunningApp?.appid ?? 0) || 0;
+	} catch { return 0; }
+}
+
 export function currentGame(): { appid: number; name: string } | null {
-	const appid = running[running.length - 1];
+	const appid = running[running.length - 1] || steamRunningApp();
 	if (!appid) return null;
 	return { appid, name: appName(appid) };
 }
@@ -240,6 +248,20 @@ export function initGameData(attempt = 0): void {
 			}
 		});
 	} catch { /* optional */ }
+	// A game already running when the plugin loaded sent its start before we listened.
+	const seed = (tries: number) => {
+		const ids: number[] = [];
+		try { for (const app of w.SteamUIStore?.RunningApps ?? []) { const id = Number(app?.appid) || 0; if (id) ids.push(id); } } catch { /* ignore */ }
+		const main = steamRunningApp();
+		if (main && !ids.includes(main)) ids.push(main);
+		for (const id of ids) {
+			if (running.includes(id)) continue;
+			running.push(id);   // the main game ends up last, as the current one
+			onGameStart(id);
+		}
+		if (!ids.length && tries > 0 && !w.SteamUIStore) setTimeout(() => seed(tries - 1), 1000);
+	};
+	seed(20);
 }
 
 export function shutdownGameData(): void {

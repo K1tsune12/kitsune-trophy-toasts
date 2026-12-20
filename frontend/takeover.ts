@@ -412,6 +412,16 @@ function soundFailed(p: Prepared): void {
 	}
 }
 
+/** True when the toast popup window `name` (or the notification id) is showing one
+ *  of our cards. Kitsune Notifications reads this through window.__kitsuneTrophyToasts
+ *  to leave those windows alone. */
+export function ownsPopup(nameOrId: string | number): boolean {
+	const str = String(nameOrId ?? '');
+	const m = TOAST_NAME.exec(str);
+	const p = prepared.get(m ? m[1] : str);
+	return !!p && !p.failed && !!p.win;
+}
+
 /** True while one of our toasts owns the achievement sound. Other plugins (Kitsune
  *  Notifications) read this through window.__kitsuneTrophyToasts so they skip their
  *  own achievement sound instead of playing on top of ours. */
@@ -553,11 +563,14 @@ function onPopupCreated(popup: any): void {
 		// Every move Steam (or another plugin) makes lands on our spot instead.
 		const rawMove = sc.Window.MoveTo.bind(sc.Window);
 		const rawResize = sc.Window.ResizeTo.bind(sc.Window);
+		// Steam passes the screen's scale as the third argument of MoveTo/ResizeTo (newer
+		// clients pass a number, 1.5 at 150%); our sizes use the same units as its
+		// coordinates, so every resize and move of ours passes the value Steam last used.
 		let dpiArg: unknown = false;
-		const steamSize = [win.outerWidth, win.outerHeight];
+		let steamSize: [number, number] = [win.outerWidth, win.outerHeight];
 		let steamXY: [number, number] | null = null;
 		p.giveBackWindow = () => {
-			if (steamSize[0] > 0 && steamSize[1] > 0) rawResize(steamSize[0], steamSize[1], false);
+			if (steamSize[0] > 0 && steamSize[1] > 0) rawResize(steamSize[0], steamSize[1], dpiArg);
 			if (steamXY) rawMove(steamXY[0], steamXY[1], dpiArg);
 		};
 		let narrowed = false;
@@ -572,7 +585,7 @@ function onPopupCreated(popup: any): void {
 					wrap?.style.setProperty('width', `${Math.floor(r.cardW)}px`, 'important');
 				} catch { /* ignore */ }
 			}
-			try { rawResize(r.width, r.height, false); } catch { /* ignore */ }
+			try { rawResize(r.width, r.height, dpiArg); } catch { /* ignore */ }
 			try { rawMove(r.x, r.y, dpiArg); } catch { /* ignore */ }
 		};
 		p.place = () => {
@@ -587,6 +600,15 @@ function onPopupCreated(popup: any): void {
 			if (p.failed) return rawMove(x, y, ...rest);
 			const r = targetRect(p);
 			return rawMove(r.x, r.y, dpiArg);
+		};
+		// Newer clients also resize the toast window on every frame of its slide in and
+		// out (to its own 283 px width): keep our size instead.
+		sc.Window.ResizeTo = (width: number, height: number, ...rest: unknown[]) => {
+			if (rest.length) dpiArg = rest[0];
+			steamSize = [width, height];
+			if (p.failed) return rawResize(width, height, ...rest);
+			const r = targetRect(p);
+			return rawResize(r.width, r.height, dpiArg);
 		};
 		if (typeof sc.Window.MoveToLocation === 'function') {
 			const rawLoc = sc.Window.MoveToLocation.bind(sc.Window);

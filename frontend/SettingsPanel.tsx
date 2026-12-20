@@ -14,7 +14,7 @@ import {
 	SliderField,
 	TextField,
 	ToggleField,
-} from '@steambrew/client';
+} from './ui';
 
 import { backend } from './backend';
 import { ensureFont } from './fonts';

@@ -1,7 +1,7 @@
 // Kitsune Trophy Toasts — a Millennium plugin that replaces Steam's small
 // achievement popup with a big, animated, themeable card (see takeover.ts for how).
 
-import { definePlugin, IconsModule } from '@steambrew/client';
+import { definePlugin } from '@steambrew/client';
 
 import { backend } from './backend';
 import { ensureFont } from './fonts';
@@ -12,7 +12,8 @@ import { findPreset, presetPatchTier, resolveLook } from './presets';
 import { SettingsPanel, openStudio } from './SettingsPanel';
 import { type AchSettings, getSettings, importCustomPresets, initSettings, saveSettings } from './settings';
 import { cachedSounds, preloadConfigured } from './sound';
-import { handlesAchievementSound, installTakeover, takeoverState, testToast, uninstallTakeover } from './takeover';
+import { SettingsIcon, missingControls } from './ui';
+import { handlesAchievementSound, installTakeover, ownsPopup, takeoverState, testToast, uninstallTakeover } from './takeover';
 
 void initLanguage();
 void initSettings().then((s) => {
@@ -29,6 +30,9 @@ initGameData();
 (window as any).__kitsuneTrophyToasts = {
 	version: PLUGIN_VERSION,
 	handlesAchievementSound: () => handlesAchievementSound(),
+	// True for a toast popup (window name like notificationtoasts_<id>_desktop, or the
+	// notification id) that shows our card: Kitsune Notifications leaves those alone.
+	ownsPopup: (nameOrId: string | number) => ownsPopup(nameOrId),
 	test: (rare: boolean, appid?: number) => testToast(!!rare, appid),
 	openStudio: () => openStudio(),
 	settings: () => getSettings(),
@@ -37,7 +41,7 @@ initGameData();
 		const p = findPreset(id);
 		return p ? saveSettings({ ...presetPatchTier(p, false), ...presetPatchTier(p, true) }) : null;
 	},
-	state: () => ({ ...takeoverState(), sounds: cachedSounds() }),
+	state: () => ({ ...takeoverState(), sounds: cachedSounds(), missingControls: missingControls() }),
 	rarity: (appid: number) => ensurePct(appid),
 	exportPresets: () => backend.exportPresets(JSON.stringify({ app: 'kitsune-trophy-toasts', version: 1, presets: getSettings().customPresets }, null, 1)),
 	importPresets: async (path: string) => {
@@ -50,7 +54,7 @@ initGameData();
 
 export default definePlugin(() => ({
 	title: 'Kitsune Trophy Toasts',
-	icon: <IconsModule.Settings />,
+	icon: <SettingsIcon />,
 	content: <SettingsPanel />,
 	onDismount() {
 		uninstallTakeover();

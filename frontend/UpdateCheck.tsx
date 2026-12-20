@@ -4,7 +4,7 @@
 // no polling, no backend call) and compares it with the version baked in at build
 // time from package.json.
 
-import { DialogButton, Field } from '@steambrew/client';
+import { DialogButton, Field } from './ui';
 import { version as PLUGIN_VERSION } from '../package.json';
 import type { Lang } from './i18n';
 
