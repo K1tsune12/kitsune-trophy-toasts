@@ -79,6 +79,15 @@ interface Prepared {
 	extraMs?: number;            // added to Steam's display time while it waits
 	pin?: { x: number; y: number };   // its spot, fixed once the card is showing
 	left?: boolean;              // our card has played its exit (Steam may end the toast)
+	native?: boolean;            // "replace Steam's popup" off: Steam's toast shows under ours
+	nativeW?: number;            // Steam's own toast size (window px), from its ResizeTo
+	nativeH?: number;
+}
+
+/** Room (window px) Steam's own toast takes under our card when it is kept: the gap
+ *  plus its height (0 when it is hidden, the default). */
+function nativeExtra(p: Prepared, k: number): number {
+	return p.native ? STACK_GAP * k + (p.nativeH || 0) : 0;
 }
 
 const prepared = new Map<string, Prepared>();
@@ -178,6 +187,7 @@ function onPopped(n: any): void {
 		key: String(n.notificationID), unlock: a, data: { name: a.name }, opts: buildOpts(s, !!test?.rare, resolveLook(s, !!test?.rare, a.appid)),
 		visibleMs: 0, createdAt: Date.now(), assets: Promise.resolve(), slot: -1, k: 1, cardH: EST_CARD_H,
 		ready: false, showAsked: false, started: false, startedAt: 0, exitAt: 0, failed: false,
+		native: s.suppressNative === false,
 	};
 	const now = Date.now();
 	const others = [...prepared.values()].filter((q) => !q.failed && (!q.started || !q.exitAt || q.exitAt + EXIT_MS > now));
@@ -261,7 +271,7 @@ function claimSlot(p: Prepared): number {
 
 function releaseSlot(p: Prepared): void {
 	const i = slots.indexOf(p);
-	if (i >= 0) { slots[i] = null; slotH[i] = p.cardH * (p.k || 1); }
+	if (i >= 0) { slots[i] = null; slotH[i] = p.cardH * (p.k || 1) + nativeExtra(p, p.k || 1); }
 	while (slots.length && !slots[slots.length - 1]) slots.pop();
 	slotH.length = slots.length;
 }
@@ -307,8 +317,10 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 	if (Math.abs(fresh - p.k) > 0.0005) { p.k = fresh; p.applyScale?.(); }
 	const k = p.k || 1;
 	const cardW = Math.min(p.opts.width, area.w / k - 2 * MARGIN);
-	const width = Math.round((cardW + 2 * PAD) * k);
-	const height = Math.round((p.cardH + 2 * PAD) * k);
+	// Steam's own toast, when kept, sits under the card in the same window.
+	const extra = nativeExtra(p, k);
+	const width = Math.max(Math.round((cardW + 2 * PAD) * k), p.native ? Math.round(PAD * k + (p.nativeW || 0)) : 0);
+	const height = Math.round((p.cardH + 2 * PAD) * k + Math.max(0, extra - PAD * k));
 	const pos = p.opts.position || 'top-center';
 	const s = getSettings();
 	// The offsets only apply to the Custom position, which starts from the center of
@@ -322,7 +334,7 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 	const dir = s.stackDir === 'up' || s.stackDir === 'down' ? s.stackDir : bottom ? 'up' : 'down';
 	const hOf = (i: number) => {
 		const q = queueMode() || i === p.slot ? p : slots[i];
-		return q ? q.cardH * (q.k || k) : slotH[i] || EST_CARD_H * k;
+		return q ? q.cardH * (q.k || k) + nativeExtra(q, q.k || k) : slotH[i] || EST_CARD_H * k;
 	};
 	const gap = STACK_GAP * k;
 	// The first slot's card sits at the position plus the user's nudge (1280x800 px,
@@ -344,7 +356,7 @@ function targetRect(p: Prepared): { x: number; y: number; width: number; height:
 		minTop = Math.min(minTop, top);
 		maxBot = Math.max(maxBot, top + h);
 	}
-	top = Math.max(area.t, Math.min(area.t + area.h - p.cardH * k, top));   // never off screen
+	top = Math.max(area.t, Math.min(area.t + area.h - p.cardH * k - extra, top));   // never off screen
 	let left = pos.endsWith('left') ? area.l + MARGIN * k
 		: pos.endsWith('right') ? area.l + area.w - (MARGIN + cardW) * k
 		: area.l + (area.w - cardW * k) / 2;
@@ -432,7 +444,7 @@ export function ownsPopup(nameOrId: string | number): boolean {
 export function handlesAchievementSound(): boolean {
 	const now = Date.now();
 	for (const p of prepared.values()) {
-		if (!p.failed && !p.soundFellBack && p.sound?.enabled && p.sound.path && now - p.createdAt < 15000) return true;
+		if (!p.failed && !p.native && !p.soundFellBack && p.sound?.enabled && p.sound.path && now - p.createdAt < 15000) return true;
 	}
 	return false;
 }
@@ -572,6 +584,17 @@ function onPopupCreated(popup: any): void {
 		// coordinates, so every resize and move of ours passes the value Steam last used.
 		let dpiArg: unknown = false;
 		let steamSize: [number, number] = [win.outerWidth, win.outerHeight];
+		const noteNative = () => {
+			p.nativeW = steamSize[0];
+			p.nativeH = steamSize[1];
+			try {
+				const st = doc.documentElement.style;
+				st.setProperty('--ktt-nl', `${Math.round(PAD * (p.k || 1))}px`);
+				st.setProperty('--ktt-nw', `${steamSize[0]}px`);
+				st.setProperty('--ktt-nh', `${steamSize[1]}px`);
+			} catch { /* ignore */ }
+		};
+		if (p.native) noteNative();
 		let steamXY: [number, number] | null = null;
 		p.giveBackWindow = () => {
 			if (steamSize[0] > 0 && steamSize[1] > 0) rawResize(steamSize[0], steamSize[1], dpiArg);
@@ -589,6 +612,7 @@ function onPopupCreated(popup: any): void {
 					wrap?.style.setProperty('width', `${Math.floor(r.cardW)}px`, 'important');
 				} catch { /* ignore */ }
 			}
+			if (p.native) noteNative();
 			try { rawResize(r.width, r.height, dpiArg); } catch { /* ignore */ }
 			try { rawMove(r.x, r.y, dpiArg); } catch { /* ignore */ }
 		};
@@ -611,6 +635,7 @@ function onPopupCreated(popup: any): void {
 			if (rest.length) dpiArg = rest[0];
 			steamSize = [width, height];
 			if (p.failed) return rawResize(width, height, ...rest);
+			if (p.native) noteNative();
 			const r = targetRect(p);
 			return rawResize(r.width, r.height, dpiArg);
 		};
@@ -630,7 +655,12 @@ function onPopupCreated(popup: any): void {
 		style.textContent =
 			'html,body{background:transparent!important;overflow:hidden!important;margin:0!important;}' +
 			'html{animation:none!important;transform:none!important;opacity:1!important;}' +
-			'#popup_target,body>*:not(#ktt-frame){display:none!important;}' +
+			(p.native
+				// Steam's own toast stays, in its own size, under our card.
+				? 'body>*:not(#ktt-frame):not(style):not(script){position:fixed!important;left:var(--ktt-nl,0px)!important;' +
+					'right:auto!important;top:auto!important;bottom:0!important;width:var(--ktt-nw,283px)!important;' +
+					'height:var(--ktt-nh,80px)!important;z-index:2!important;margin:0!important;}'
+				: '#popup_target,body>*:not(#ktt-frame){display:none!important;}') +
 			'#ktt-frame{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;display:block!important;}';
 		(doc.head || doc.documentElement).appendChild(style);
 		// The card document is zoomed (a layout zoom, like the browser's own): text and
@@ -764,7 +794,7 @@ export function installTakeover(attempt = 0): void {
 					p.showAsked = true;
 					if (p.ready) start(p);
 					else setTimeout(() => { if (!p.started && !p.failed && !p.queued) { if (p.ready) start(p); else handBack(p, 'card not ready in time'); } }, 1500);
-					if (p.sound?.enabled && p.sound.path) {               // ours replaces it
+					if (p.sound?.enabled && p.sound.path && !p.native) {  // ours replaces it
 						const self = this;
 						p.soundFallback = () => orig.apply(self, args);
 						return undefined;

@@ -26,6 +26,9 @@ export interface AchSettings {
 	/** Master switch: replace Steam's achievement toast with ours. */
 	enabled: boolean;
 	/** Use our toast for common achievements too (false = only rare ones). */
+	/** Hide Steam's own small achievement toast and its sound (we replace both). Off =
+	 *  Steam's toast shows under our card, in the same window, and both sounds play. */
+	suppressNative: boolean;
 	showForCommon: boolean;
 	/** An achievement is "rare" when its global unlock % is below this (Steam's own cutoff is 10). */
 	rareThreshold: number;
@@ -92,6 +95,8 @@ export interface AchSettings {
 	bgOpacity: number;
 	/** Whole-card opacity, 0..100. */
 	cardOpacity: number;
+	/** Frosted-glass blur on the card background (as on Decky). */
+	glass: boolean;
 	/** Per-game look: appid -> { common?, rare? } preset ids. */
 	gamePresets: Record<string, GamePreset>;
 	/** Preset (per tier) for games without their own ('' = the Customize look). */
@@ -111,6 +116,7 @@ export const SIZE_MODEL = 2;
 
 export const DEFAULT_SETTINGS: AchSettings = {
 	enabled: true,
+	suppressNative: true,
 	showForCommon: true,
 	rareThreshold: 10,
 	durationCommonMs: 8000,
@@ -150,6 +156,7 @@ export const DEFAULT_SETTINGS: AchSettings = {
 	masterVolume: 100,
 	bgOpacity: 92,
 	cardOpacity: 100,
+	glass: false,
 	gamePresets: {},
 	defaultPreset: {},
 	customPresets: [],

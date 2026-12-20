@@ -200,7 +200,7 @@ export function buildOpts(s: AchSettings, rare: boolean, look: LookTier): ToastO
     fx: look.fx,
     bgOpacity: s.bgOpacity,
     cardOpacity: s.cardOpacity,
-    glass: false,   // a toast window has nothing behind it to blur
+    glass: !!s.glass,   // off by default: a toast window only has a window blur (Kitsune Mica) behind it
     eyebrow: rare ? tr('toast.rareUnlocked') : tr('toast.unlocked'),
     badge: tr('toast.rareBadge'),
   };

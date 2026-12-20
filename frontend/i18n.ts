@@ -15,6 +15,8 @@ const en = {
   'app.title': 'Trophy Toasts',
   'app.enable': 'Enabled',
 
+  'behavior.replaceNative': "Replace Steam's achievement popup",
+  'behavior.replaceNativeDesc': "Hide Steam's small toast + sound and show only this one. Off = Steam's toast shows under this one and both sounds play",
   'behavior.showCommon': 'Show for common achievements',
   'behavior.showCommonDesc': 'Off = only rare achievements get the big toast',
   'behavior.rareThreshold': 'Rare threshold',
@@ -53,6 +55,8 @@ const en = {
   'transp.bgDesc': 'Lower = more of what is behind shows through the card',
   'transp.card': 'Whole-card opacity',
   'transp.cardDesc': 'Fades background, text and effects together',
+  'transp.glass': 'Frosted glass (blur)',
+  'transp.glassDesc': 'Blurs what is behind the card inside its window. On Windows the toast window is see-through, so it only shows with a window blur behind it (Kitsune Mica). Most visible with a lower background opacity.',
   'appearance.position': 'Position',
   'appearance.layout': 'Layout',
 
@@ -225,6 +229,8 @@ const ptBR: Record<Key, string> = {
   'app.title': 'Toasts de Troféu',
   'app.enable': 'Ativado',
 
+  'behavior.replaceNative': 'Substituir o popup de conquista da Steam',
+  'behavior.replaceNativeDesc': 'Esconde o toast pequeno + som da Steam e mostra só este. Desligado = o toast da Steam aparece embaixo deste e os dois sons tocam',
   'behavior.showCommon': 'Mostrar para conquistas comuns',
   'behavior.showCommonDesc': 'Desligado = só conquistas raras ganham o toast grande',
   'behavior.rareThreshold': 'Limite de raridade',
@@ -263,6 +269,8 @@ const ptBR: Record<Key, string> = {
   'transp.bgDesc': 'Menor = o que está atrás aparece mais através do card',
   'transp.card': 'Opacidade do card inteiro',
   'transp.cardDesc': 'Esmaece fundo, texto e efeitos juntos',
+  'transp.glass': 'Vidro fosco (blur)',
+  'transp.glassDesc': 'Borra o que fica atrás do card dentro da janela dele. No Windows a janela do toast é transparente, então só aparece com um blur de janela atrás (Kitsune Mica). Aparece mais com a opacidade do fundo mais baixa.',
   'appearance.position': 'Posição',
   'appearance.layout': 'Layout',
 

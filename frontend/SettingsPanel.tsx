@@ -182,7 +182,7 @@ const Editor = ({ wide }: { wide: boolean }) => {
 		return () => { on = false; };
 	}, [fontId]);
 	const previewKey = JSON.stringify([look.theme, look.anim, look.accent, look.ambient, look.font, look.fxColor, look.fx,
-		s.width, s.minHeight, s.layout, s.bgOpacity, s.cardOpacity, s.showDescription, rare, nonce, lang]);
+		s.width, s.minHeight, s.layout, s.bgOpacity, s.cardOpacity, s.glass, s.showDescription, rare, nonce, lang]);
 	const html = useMemo(
 		() => renderPreviewHtml(previewData(rare), buildOpts(s, rare, look)) + `<!--p${nonce}-->`,
 		[previewKey],
@@ -468,6 +468,10 @@ const Editor = ({ wide }: { wide: boolean }) => {
 		<DialogControlsSection>
 			<ToggleField label={t('app.enable')} description={t('app.enableDesc')} checked={s.enabled} onChange={(v: boolean) => update({ enabled: v })} />
 			<ToggleField
+				label={t('behavior.replaceNative')} description={t('behavior.replaceNativeDesc')} disabled={off}
+				checked={s.suppressNative !== false} onChange={(v: boolean) => update({ suppressNative: v })}
+			/>
+			<ToggleField
 				label={t('behavior.showCommon')} description={t('behavior.showCommonDesc')} disabled={off}
 				checked={s.showForCommon} onChange={(v: boolean) => update({ showForCommon: v })}
 			/>
@@ -553,6 +557,10 @@ const Editor = ({ wide }: { wide: boolean }) => {
 				label={t('transp.card')} description={t('transp.cardDesc')} disabled={off}
 				value={s.cardOpacity} min={20} max={100} step={5} showValue={true} valueSuffix=" %"
 				onChange={(v: number) => update({ cardOpacity: v })}
+			/>
+			<ToggleField
+				label={t('transp.glass')} description={t('transp.glassDesc')} disabled={off}
+				checked={!!s.glass} onChange={(v: boolean) => update({ glass: v })}
 			/>
 			<div style={heading}>{t('lang.title')}</div>
 			<DropdownItem
